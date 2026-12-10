@@ -5,6 +5,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-09
+
 ### Añadido
 - **Respaldo en segundo plano en Android**: foreground service `dataSync` en el módulo local
   [`modules/upload-foreground`](apps/mobile/modules/upload-foreground) que mantiene viva la cola al
@@ -80,6 +82,13 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
   (`apps/mobile/src/queue/processor.web.ts`). Antes se reintentaba la misma sesión muerta sin fin.
 - La subida web de partes exige el `ETag` de R2 (`apps/mobile/src/web/upload.ts`): inventarlo
   producía un finalize rechazado con `parts_mismatch` y la pérdida de la fila de metadata.
+- Subidas multipart (> 20 MB) en Android: `uploadPartBlob` (`apps/mobile/src/queue/upload-part.ts`)
+  envía `Content-Type: application/octet-stream` por defecto (evita rechazo local de
+  `NetworkingModule.kt` sin `Content-Type`) y propaga el detalle de `xhr.responseText` en
+  `onerror`.
+- Notificación y avatar de progreso (`apps/mobile/src/queue/notification-text.ts`,
+  `apps/mobile/src/ui/SyncStatusAvatar.tsx`) ya no cuentan ítems `failed` como completados
+  (`filesFailed` en `SyncProgressState`).
 
 ### Cambiado
 - El respaldo del catálogo D1 vive en un bucket **separado** (`photos-backups`, no `photos-media`):

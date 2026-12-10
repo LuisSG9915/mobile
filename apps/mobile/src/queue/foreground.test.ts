@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
     totalBytes: 100,
     filesTotal: 10,
     filesRemaining: 7,
+    filesFailed: 0,
     currentFileName: "IMG_1.jpg",
     currentPhase: "uploading_original",
     bytesPerSecond: 0,

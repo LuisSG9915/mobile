@@ -55,6 +55,7 @@ export type SyncProgressState = {
   totalBytes: number;
   filesTotal: number;
   filesRemaining: number;
+  filesFailed: number;
   currentFileName: string;
   /** Estado del item en curso (hashing, uploading_original…); null si no hay. */
   currentPhase: QueueState | null;

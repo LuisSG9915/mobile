@@ -107,6 +107,7 @@ export function computeSyncProgress(
     totalBytes,
     filesTotal: items.length,
     filesRemaining,
+    filesFailed: failed,
     currentFileName,
     currentPhase,
     bytesPerSecond,

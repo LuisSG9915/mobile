@@ -17,11 +17,12 @@ export type UploadNotificationText = {
  * bloqueo y el nombre puede ser sensible. Solo cuenta y velocidad.
  */
 export function describeUploadNotification(state: SyncProgressState): UploadNotificationText {
+  const completed = Math.max(0, state.filesTotal - state.filesRemaining - state.filesFailed);
   const percent =
     state.totalBytes > 0
       ? clampPercent((state.bytesUploaded / state.totalBytes) * 100)
       : state.filesTotal > 0
-        ? clampPercent(((state.filesTotal - state.filesRemaining) / state.filesTotal) * 100)
+        ? clampPercent((completed / state.filesTotal) * 100)
         : 0;
 
   if (state.filesRemaining <= 0) {
@@ -32,10 +33,7 @@ export function describeUploadNotification(state: SyncProgressState): UploadNoti
     };
   }
 
-  const progress = t.backup.notificationProgress(
-    state.filesTotal - state.filesRemaining,
-    state.filesTotal,
-  );
+  const progress = t.backup.notificationProgress(completed, state.filesTotal);
   const rate =
     state.status === "syncing" && state.bytesPerSecond > 0
       ? t.syncP.rate(

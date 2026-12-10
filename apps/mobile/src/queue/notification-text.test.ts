@@ -7,6 +7,7 @@ const base: SyncProgressState = {
   totalBytes: 100,
   filesTotal: 10,
   filesRemaining: 7,
+  filesFailed: 0,
   currentFileName: "IMG_20260101_private.jpg",
   currentPhase: "uploading_original",
   bytesPerSecond: 0,
@@ -57,5 +58,16 @@ describe("describeUploadNotification", () => {
     });
     expect(text.percent).toBe(0);
     expect(text.body).toBe("Preparando archivos…");
+  });
+
+  it("excluye los fallidos del contador de completados", () => {
+    const text = describeUploadNotification({
+      ...base,
+      filesTotal: 10,
+      filesRemaining: 2,
+      filesFailed: 3,
+    });
+    expect(text.body).toContain("5 de 10");
+    expect(text.body).not.toContain("8 de 10");
   });
 });

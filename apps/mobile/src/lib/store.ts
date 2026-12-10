@@ -122,6 +122,7 @@ export const useSyncProgress = create<
   totalBytes: 0,
   filesTotal: 0,
   filesRemaining: 0,
+  filesFailed: 0,
   currentFileName: "",
   currentPhase: null,
   bytesPerSecond: 0,

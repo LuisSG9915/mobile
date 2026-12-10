@@ -50,6 +50,7 @@ describe("computeSyncProgress", () => {
     expect(p.status).toBe("syncing");
     expect(p.filesTotal).toBe(3);
     expect(p.filesRemaining).toBe(2);
+    expect(p.filesFailed).toBe(0);
     expect(p.currentFileName).toBe("subiendo.jpg");
     expect(p.currentPhase).toBe("uploading_original");
     expect(p.bytesUploaded).toBe(1500);
@@ -71,11 +72,13 @@ describe("computeSyncProgress", () => {
   it("con errores → error (haya o no pendientes)", () => {
     const solo = computeSyncProgress([item({ state: "failed" })], false);
     expect(solo.status).toBe("error");
+    expect(solo.filesFailed).toBe(1);
     const mezcla = computeSyncProgress(
       [item({ state: "failed" }), item({ state: "queued" })],
       false,
     );
     expect(mezcla.status).toBe("error");
+    expect(mezcla.filesFailed).toBe(1);
   });
 
   it("bytes_sent nunca excede bytes_total al agregar", () => {
@@ -92,6 +95,7 @@ describe("publishByteTick", () => {
       totalBytes: 100,
       filesTotal: 1,
       filesRemaining: 1,
+      filesFailed: 0,
       currentFileName: "foto.jpg",
       status: "syncing",
     });

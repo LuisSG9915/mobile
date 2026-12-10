@@ -62,6 +62,43 @@ describe("uploadPartBlob (nativo)", () => {
     expect(fake.requests).toHaveLength(1);
     expect(fake.requests[0].method).toBe("PUT");
     expect(fake.requests[0].body).toMatchObject({ size: 8 });
+    expect(fake.requests[0].headers["content-type"]).toBe("application/octet-stream");
+  });
+
+  it("respeta un Content-Type explícito y omite Content-Length", async () => {
+    const fake = installFakeXhr({ status: 200, etag: '"etag-2"' });
+    restore = fake.restore;
+
+    await uploadPartBlob({
+      url: "https://r2/part/1",
+      blob: makeBlob(4),
+      headers: { "Content-Type": "video/mp4", "Content-Length": "4" },
+    });
+
+    expect(fake.requests[0].headers["content-type"]).toBe("video/mp4");
+    expect(fake.requests[0].headers["content-length"]).toBeUndefined();
+  });
+
+  it("expone el detalle nativo de XHR en onerror cuando está disponible", async () => {
+    const fake = installFakeXhr({
+      status: 0,
+      fail: "error",
+      errorMessage: "Payload is set but no content-type header specified",
+    });
+    restore = fake.restore;
+
+    await expect(uploadPartBlob({ url: "https://r2/part/1", blob: makeBlob(4) })).rejects.toThrow(
+      "La subida de la parte falló por red (Payload is set but no content-type header specified).",
+    );
+  });
+
+  it("usa el mensaje base en onerror si no hay detalle nativo", async () => {
+    const fake = installFakeXhr({ status: 0, fail: "error" });
+    restore = fake.restore;
+
+    await expect(uploadPartBlob({ url: "https://r2/part/1", blob: makeBlob(4) })).rejects.toThrow(
+      "La subida de la parte falló por red.",
+    );
   });
 
   it("un 404 se propaga con status para distinguir sesión muerta de fallo de red", async () => {

@@ -10,6 +10,7 @@ export type FakeXhrPlan = {
   /** ETag de respuesta; `null` simula que R2 no lo devolvió. */
   etag?: string | null;
   fail?: "error" | "abort" | "timeout";
+  errorMessage?: string;
   /** Deja la petición en vuelo (solo emite progreso) para probar abort/timeout. */
   hold?: boolean;
 };
@@ -35,6 +36,7 @@ export function installFakeXhr(planArg: PlanArg): {
   class FakeXMLHttpRequest {
     status = 0;
     readyState = 0;
+    responseText = "";
     upload: { onprogress: ((event: { loaded: number; total: number }) => void) | null } = {
       onprogress: null,
     };
@@ -85,6 +87,7 @@ export function installFakeXhr(planArg: PlanArg): {
         this.upload.onprogress?.({ loaded: size, total: size });
         if (plan.hold) return;
         if (plan.fail === "error") {
+          this.responseText = plan.errorMessage ?? "";
           this.onerror?.();
           return;
         }

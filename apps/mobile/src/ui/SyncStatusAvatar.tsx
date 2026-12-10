@@ -41,6 +41,7 @@ export function SyncStatusAvatar() {
   const totalBytes = useSyncProgress((s) => s.totalBytes);
   const filesTotal = useSyncProgress((s) => s.filesTotal);
   const filesRemaining = useSyncProgress((s) => s.filesRemaining);
+  const filesFailed = useSyncProgress((s) => s.filesFailed);
   const currentFileName = useSyncProgress((s) => s.currentFileName);
   const { data: session } = useSession();
   const [open, setOpen] = useState(false);
@@ -49,7 +50,7 @@ export function SyncStatusAvatar() {
     totalBytes > 0
       ? Math.min(1, bytesUploaded / totalBytes)
       : filesTotal > 0
-        ? Math.min(1, 1 - filesRemaining / filesTotal)
+        ? Math.min(1, Math.max(0, filesTotal - filesRemaining - filesFailed) / filesTotal)
         : 0;
   const color = RING_COLOR[status];
   const r = (SIZE - STROKE) / 2;

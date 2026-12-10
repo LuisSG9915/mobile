@@ -112,10 +112,18 @@ export async function uploadPartBlob({
     signal?.addEventListener("abort", onAbortSignal);
 
     xhr.open("PUT", url);
-    // El prefirmado de UploadPart no firma headers: se envían los que dé el
-    // servidor y nunca content-length (lo calcula el runtime).
+    // El prefirmado de UploadPart en R2 solo firma `host`; Android React Native
+    // (NetworkingModule.kt) rechaza localmente cualquier payload Uint8Array/base64
+    // sin Content-Type, por lo que garantizamos application/octet-stream por defecto.
+    let hasContentType = false;
     for (const [key, value] of Object.entries(headers ?? {})) {
-      if (key.toLowerCase() !== "content-length") xhr.setRequestHeader(key, value);
+      const lower = key.toLowerCase();
+      if (lower === "content-length") continue;
+      if (lower === "content-type") hasContentType = true;
+      xhr.setRequestHeader(key, value);
+    }
+    if (!hasContentType) {
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
     }
 
     xhr.upload.onprogress = (event: ProgressEvent) => {
@@ -143,7 +151,18 @@ export async function uploadPartBlob({
         ),
       );
     };
-    xhr.onerror = () => finish(() => reject(new Error("La subida de la parte falló por red.")));
+    xhr.onerror = () => {
+      const detail = typeof xhr.responseText === "string" ? xhr.responseText.trim() : "";
+      finish(() =>
+        reject(
+          new Error(
+            detail
+              ? `La subida de la parte falló por red (${detail}).`
+              : "La subida de la parte falló por red.",
+          ),
+        ),
+      );
+    };
     xhr.ontimeout = () => finish(() => reject(new Error(STALLED_MSG)));
     xhr.onabort = () =>
       finish(() => reject(new Error(signal?.aborted ? CANCELLED_MSG : STALLED_MSG)));
