@@ -149,3 +149,15 @@ test("verifyNativeModulesPresent pasa cuando todos existen", () => {
     checkedCount: REQUIRED_NATIVE_MODULE_FILES.length,
   });
 });
+
+test("entrypoint móvil registra la tarea headless antes de expo-router/entry", () => {
+  const pkg = JSON.parse(
+    fs.readFileSync(new URL("../apps/mobile/package.json", import.meta.url), "utf8"),
+  );
+  assert.equal(pkg.main, "./index.js");
+  const entry = fs.readFileSync(new URL("../apps/mobile/index.js", import.meta.url), "utf8");
+  const bgPos = entry.indexOf('import "./src/queue/background"');
+  const routerPos = entry.indexOf('import "expo-router/entry"');
+  assert.ok(bgPos >= 0, "index.js debe importar ./src/queue/background en ámbito global");
+  assert.ok(routerPos > bgPos, "./src/queue/background debe evaluarse antes de expo-router/entry");
+});

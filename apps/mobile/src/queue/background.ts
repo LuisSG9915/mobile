@@ -1,6 +1,6 @@
 import * as BackgroundTask from "expo-background-task";
 import * as TaskManager from "expo-task-manager";
-import { getQueueOwner, getQueueStats, initializeQueue } from "./db";
+import { getQueueOwner, getQueueStats, initializeQueue, isBackupPaused } from "./db";
 import { processQueue } from "./processor";
 import { scanLibrary } from "./scanner";
 
@@ -21,8 +21,13 @@ const BACKGROUND_CONCURRENCY = 3;
 TaskManager.defineTask(BACKUP_TASK, async () => {
   try {
     const owner = getQueueOwner();
+    console.info("[background] task:start " + JSON.stringify({ hasOwner: Boolean(owner) }));
     if (!owner) return BackgroundTask.BackgroundTaskResult.Success;
     await initializeQueue(owner);
+    if (isBackupPaused()) {
+      console.info("[background] task:paused");
+      return BackgroundTask.BackgroundTaskResult.Success;
+    }
     // Con trabajo pendiente la ventana (~25 s) se dedica a subir: escanear
     // primero agotaba el deadline en paginar la biblioteca y pre-hashear.
     if (getQueueStats().pending === 0) await scanLibrary();
@@ -32,8 +37,10 @@ TaskManager.defineTask(BACKUP_TASK, async () => {
       skipBatchPrehash: true,
       concurrency: BACKGROUND_CONCURRENCY,
     });
+    console.info("[background] task:done " + JSON.stringify(getQueueStats()));
     return BackgroundTask.BackgroundTaskResult.Success;
-  } catch {
+  } catch (e) {
+    console.warn("[background] task:error", e instanceof Error ? e.message : String(e));
     return BackgroundTask.BackgroundTaskResult.Failed;
   }
 });

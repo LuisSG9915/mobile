@@ -1,12 +1,14 @@
-# H1.7: alerta si el cron de limpieza deja de correr.
-# Lee `system_state.cron_last_run` (escrito por runCleanup) y falla el job si el
-# latido tiene más de 26 h o si la última corrida terminó con ok=false, de modo
-# que GitHub envía un correo de fallo al dueño del repo.
+# H1.7 / H2.1: alertas operativas diarias y horarias de producción (docs/ops/SLO.md).
+# 1. Latido del cron (`system_state.cron_last_run` <= 26 h y ok=true).
+# 2. Deriva de cuota e invariantes D1/R2 (`audit-prod.mjs --check`, drift_bytes == 0).
+# 3. Sonda HTTP viva + tasa de error 5xx del Worker (`check-worker-5xx.mjs`, < 0.5 %).
+# Si cualquiera falla, el job termina con exit 1 y GitHub notifica por correo.
 name: Cron heartbeat
 
 on:
   schedule:
     - cron: "0 5 * * *" # tras el backup D1 (03:30 UTC) y el cron (03:00 UTC)
+    - cron: "15 */6 * * *" # vigilancia cada 6 h de 5xx, latido y deriva
   workflow_dispatch:
 
 permissions:
@@ -14,7 +16,7 @@ permissions:
 
 jobs:
   check:
-    name: Latido de runCleanup
+    name: Latido de runCleanup, deriva y 5xx
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -34,44 +36,33 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Read cron_last_run
+      - name: Guard · secrets de Cloudflare requeridos
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          RAW=$(node node_modules/wrangler/bin/wrangler.js d1 execute photos-db --remote --json \
-            --command "SELECT value FROM system_state WHERE key = 'cron_last_run'" 2>/dev/null)
-          VALUE=$(printf '%s' "$RAW" | node -e '
-            let raw = "";
-            process.stdin.on("data", (d) => (raw += d));
-            process.stdin.on("end", () => {
-              const rows = JSON.parse(raw);
-              const row = Array.isArray(rows) ? rows[0]?.results?.[0] : undefined;
-              process.stdout.write(row?.value ?? "");
-            });
-          ')
-          if [ -z "$VALUE" ]; then
-            echo "::error::No existe cron_last_run: el cron nunca se ha ejecutado en este entorno."
+          missing=""
+          [ -n "${CLOUDFLARE_API_TOKEN}" ] || missing="${missing} CLOUDFLARE_API_TOKEN"
+          [ -n "${CLOUDFLARE_ACCOUNT_ID}" ] || missing="${missing} CLOUDFLARE_ACCOUNT_ID"
+          if [ -n "${missing}" ]; then
+            echo "::error::Faltan secrets requeridos para vigilar producción:${missing}"
             exit 1
           fi
-          echo "cron_last_run: $VALUE"
-          printf '%s' "$VALUE" | node -e '
-            let raw = "";
-            process.stdin.on("data", (d) => (raw += d));
-            process.stdin.on("end", () => {
-              const hb = JSON.parse(raw);
-              const now = Date.now();
-              const reference = hb.finishedAt ?? hb.startedAt;
-              const ageHours = (now - reference) / 3_600_000;
-              console.log(`edad del latido: ${ageHours.toFixed(1)} h (ok=${hb.ok})`);
-              if (hb.ok !== true) {
-                console.log("::error::La última corrida del cron terminó con error o no terminó.");
-                process.exit(1);
-              }
-              if (ageHours > 26) {
-                console.log("::error::El cron no se ejecuta desde hace más de 26 h.");
-                process.exit(1);
-              }
-            });
-          '
+
+      - name: Audit cron heartbeat & quota drift (D1 + R2 opcional)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME: photos-media
+        run: node scripts/audit-prod.mjs --check --max-orphans 5
+
+      - name: Check Worker live health & 5xx SLO (< 0.5%)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'https://photos-api.luis-sg9915.workers.dev' }}
+        run: node scripts/check-worker-5xx.mjs --window-minutes 360 --require-analytics

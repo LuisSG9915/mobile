@@ -12,7 +12,7 @@ const mockLibraryEmit = vi.fn();
 
 vi.mock("expo-media-library/legacy", () => ({
   MediaType: { photo: "photo", video: "video" },
-  SortBy: { creationTime: "creationTime" },
+  SortBy: { creationTime: "creationTime", modificationTime: "modificationTime" },
   getPermissionsAsync: (...args: unknown[]) => mockGetPermissionsAsync(...args),
   getAssetsAsync: (...args: unknown[]) => mockGetAssetsAsync(...args),
 }));
@@ -149,6 +149,31 @@ describe("scanLibrary (nativo incremental / delta)", () => {
     ]);
   });
 
+  it("usa la fecha del nombre de archivo aunque MediaStore tenga fecha de copia", async () => {
+    mockGetAssetsAsync.mockResolvedValue({
+      assets: [
+        {
+          id: "3",
+          uri: "file:///vid.mp4",
+          filename: "VID_20261031_163843.mp4",
+          mediaType: "video",
+          creationTime: Date.UTC(2026, 11, 14, 16, 17),
+        },
+      ],
+      hasNextPage: false,
+    });
+
+    const { scanLibrary } = await importNativeScanner();
+    await scanLibrary();
+
+    expect(mockEnqueueAssetsBatch).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: "3",
+        creationTime: Date.UTC(2026, 9, 31, 16, 38, 43),
+      }),
+    ]);
+  });
+
   it("si syncedAlbumIds es un arreglo vacío, no escanea nada, cancela la cola, la limpia y retorna { added: 0, skipped: 0 }", async () => {
     mockSettings = { includeVideos: true, syncedAlbumIds: [] };
     const { scanLibrary } = await importNativeScanner();
@@ -175,5 +200,47 @@ describe("scanLibrary (nativo incremental / delta)", () => {
       expect.objectContaining({ album: "alb-favoritos" }),
     );
     expect(mockPruneQueueExcept).toHaveBeenCalled();
+  });
+
+  it("en escaneo incremental descubre fotos sin EXIF (datetaken NULL en Android) vía modificationTime y corta al salir de la ventana", async () => {
+    const fixedScanTs = 1_700_100_000_000;
+    mockLastScanTs = fixedScanTs;
+    const cutoff = fixedScanTs - 24 * 60 * 60 * 1000;
+
+    mockGetAssetsAsync
+      // 1ª llamada: createdAfter (DATE_TAKEN > cutoff) devuelve vacío porque datetaken es NULL
+      .mockResolvedValueOnce({ assets: [], hasNextPage: false })
+      // 2ª llamada: DATE_MODIFIED DESC devuelve una foto reciente sin EXIF y una antigua (< cutoff)
+      .mockResolvedValueOnce({
+        assets: [
+          {
+            id: "wa-1",
+            uri: "file:///IMG-20261215-WA0001.jpg",
+            filename: "IMG-20261215-WA0001.jpg",
+            mediaType: "photo",
+            creationTime: 0,
+            modificationTime: Math.floor((fixedScanTs - 60_000) / 1000), // en segundos, dentro de ventana
+          },
+          {
+            id: "old-1",
+            uri: "file:///old.jpg",
+            filename: "old.jpg",
+            mediaType: "photo",
+            creationTime: 0,
+            modificationTime: Math.floor((cutoff - 3_600_000) / 1000), // fuera de ventana -> corta paginación
+          },
+        ],
+        hasNextPage: true,
+        endCursor: "200",
+      });
+
+    const { scanLibrary } = await importNativeScanner();
+    const res = await scanLibrary();
+
+    expect(res).toEqual({ added: 1, skipped: 0 });
+    expect(mockGetAssetsAsync).toHaveBeenCalledTimes(2);
+    expect(mockEnqueueAssetsBatch).toHaveBeenLastCalledWith([
+      expect.objectContaining({ id: "wa-1", filename: "IMG-20261215-WA0001.jpg" }),
+    ]);
   });
 });

@@ -96,9 +96,16 @@ El plan gratuito de Sentry cubre de sobra un proyecto personal (5k errores/mes).
 - **Inicio:** se escribe `ok=false, finishedAt=null` al empezar; si el Worker muere a mitad, el latido
   queda en `ok=false` y la alerta lo detecta.
 - **Fin:** se reescribe con `ok=true` y `finishedAt`.
-- **Alerta:** `.github/workflows/cron-heartbeat.yml` (diario 05:00 UTC) falla el job si el latido
-  tiene más de 26 h o `ok=false`; GitHub envía el correo de fallo al dueño del repo.
-- Requiere los secrets del repo `CLOUDFLARE_API_TOKEN` (D1:Read) y `CLOUDFLARE_ACCOUNT_ID`.
+- **Alertas automáticas (`.github/workflows/cron-heartbeat.yml`, cada 6 h y a las 05:00 UTC):**
+  1. `node scripts/audit-prod.mjs --check --max-orphans 5` valida `cron_last_run` (`<= 26 h`, `ok=true`),
+     deriva de cuota (`drift_bytes == 0`), ausencia de duplicados `sha256` por usuario, `date_group`
+     consistente, backlog vencido y huérfanos R2 (si están configurados `R2_*`).
+  2. `node scripts/check-worker-5xx.mjs --window-minutes 360 --require-analytics` ejecuta sonda viva
+     contra `/health` y `/version` y verifica en Cloudflare GraphQL Analytics (`workersInvocationsAdaptive`)
+     que la tasa de error 5xx del Worker sea `<= 0.5 %` (`docs/ops/SLO.md`).
+- Requiere los secrets del repo `CLOUDFLARE_API_TOKEN` (`D1:Edit`, `Workers R2 Storage:Edit`,
+  `Account Analytics:Read`) y `CLOUDFLARE_ACCOUNT_ID` (y opcionalmente `R2_ACCOUNT_ID`,
+  `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` para barrido de huérfanos).
 
 Consulta manual:
 

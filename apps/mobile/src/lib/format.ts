@@ -2,7 +2,7 @@ import { t } from "../i18n/es";
 import { toWallClockUtc } from "./wall-clock";
 
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
   const units = ["KB", "MB", "GB", "TB"];
   let v = bytes;
   let i = -1;
@@ -11,6 +11,10 @@ export function formatBytes(bytes: number): string {
     i++;
   } while (v >= 1024 && i < units.length - 1);
   return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
+}
+
+export function formatUsd(amount: number): string {
+  return `$${amount.toFixed(2)} USD`;
 }
 
 export function formatRelative(ts: number): string {

@@ -114,17 +114,37 @@ describe("foreground (Android)", () => {
     expect(h.native.addListener.mock.results[0].value.remove).toHaveBeenCalled();
   });
 
-  it("no reintenta en bucle si el SO rechaza arrancar en segundo plano", async () => {
+  it("no intenta arrancar el FGS si la app está en segundo plano o headless (evita crash BOOT_COMPLETED en Android 15+)", async () => {
     h.appState.currentState = "background";
-    h.native.start.mockRejectedValueOnce(new Error("ForegroundServiceStartNotAllowed"));
+    const fg = await load();
+
+    fg.startUploadForeground();
+    expect(h.native.start).not.toHaveBeenCalled();
+
+    // Al pasar a primer plano sí arranca el servicio
+    h.appState.currentState = "active";
+    fg.startUploadForeground();
+    expect(h.native.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("resetea started y entra en cooldown cuando start() falla o resuelve false", async () => {
+    h.appState.currentState = "active";
+    h.native.start.mockResolvedValueOnce(false as unknown as undefined);
     const fg = await load();
 
     fg.startUploadForeground();
     await Promise.resolve();
     await Promise.resolve();
     expect(h.native.start).toHaveBeenCalledTimes(1);
+    expect(h.native.update).not.toHaveBeenCalled();
 
+    // En cooldown no reintenta en bucle
     fg.startUploadForeground();
     expect(h.native.start).toHaveBeenCalledTimes(1);
+
+    // Pasado el cooldown vuelve a intentar
+    vi.advanceTimersByTime(60_000);
+    fg.startUploadForeground();
+    expect(h.native.start).toHaveBeenCalledTimes(2);
   });
 });

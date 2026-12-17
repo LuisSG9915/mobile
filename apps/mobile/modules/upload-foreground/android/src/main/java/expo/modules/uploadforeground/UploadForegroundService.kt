@@ -95,8 +95,18 @@ class UploadForegroundService : Service() {
           } else {
             0
           }
-          ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
-          isStartedInForeground = true
+          val promoted = runCatching {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+            isStartedInForeground = true
+            true
+          }.getOrDefault(false)
+          if (!promoted) {
+            // Android 12+/15+ rechazó promover a FGS (p. ej. BOOT_COMPLETED o background):
+            // liberar locks y detener el servicio limpiamente en lugar de tumbar el proceso.
+            releaseLocks()
+            stopSelf()
+            return START_NOT_STICKY
+          }
         } else {
           val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
           nm.notify(NOTIFICATION_ID, notification)

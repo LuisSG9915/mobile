@@ -1,9 +1,8 @@
 import { ALLOWED_EXTENSIONS } from "@photos/shared";
 import * as MediaLibrary from "expo-media-library/legacy";
 import { useLibraryEvents } from "../lib/events";
-import { dateFromFilename } from "../lib/filename-date";
+import { resolveAssetCaptureTime } from "../lib/filename-date";
 import { useSettings } from "../lib/store";
-import { toWallClockUtc } from "../lib/wall-clock";
 import { repairRestoredLinks } from "../restore/link";
 import {
   clearQueue,
@@ -69,65 +68,93 @@ export async function scanLibrary(opts: ScanOptions = {}): Promise<ScanResult> {
   let added = 0;
   let skipped = 0;
   const allowedAssetIds = new Set<string>();
+  const seenInPass = new Set<string>();
+
+  function collectPageAssets(assets: MediaLibrary.Asset[], albumId?: string): EnqueueInput[] {
+    const batch: EnqueueInput[] = [];
+    for (const a of assets) {
+      if (albumId !== undefined) {
+        allowedAssetIds.add(a.id);
+      }
+      if (seenInPass.has(a.id)) continue;
+      seenInPass.add(a.id);
+
+      const ext = (a.filename?.split(".").pop() ?? "").toLowerCase();
+      if (ext && !(ALLOWED_EXTENSIONS as readonly string[]).includes(ext)) {
+        skipped++;
+        continue;
+      }
+      // El nombre (IMG_2026..., Screenshot..., VID_...) conserva la fecha real
+      // aunque MediaStore feche el archivo con la fecha de copia/restauración.
+      const creationTime = resolveAssetCaptureTime(a);
+      batch.push({
+        id: a.id,
+        uri: a.uri,
+        filename: a.filename,
+        mediaType: a.mediaType === MediaLibrary.MediaType.video ? "video" : "photo",
+        creationTime,
+      });
+      added++;
+    }
+    return batch;
+  }
 
   async function scanAlbum(albumId?: string) {
+    const mediaTypes = includeVideos
+      ? [MediaLibrary.MediaType.photo, MediaLibrary.MediaType.video]
+      : [MediaLibrary.MediaType.photo];
+
     let after: string | undefined;
     do {
       const page = await MediaLibrary.getAssetsAsync({
         first: 200,
         after,
-        mediaType: includeVideos
-          ? [MediaLibrary.MediaType.photo, MediaLibrary.MediaType.video]
-          : [MediaLibrary.MediaType.photo],
+        mediaType: mediaTypes,
         sortBy: [[MediaLibrary.SortBy.creationTime, false]],
         ...(createdAfter !== undefined ? { createdAfter } : {}),
         ...(albumId !== undefined ? { album: albumId } : {}),
       });
-      const batch: EnqueueInput[] = [];
-      for (const a of page.assets) {
-        if (albumId !== undefined) {
-          allowedAssetIds.add(a.id);
-        }
-        const ext = (a.filename?.split(".").pop() ?? "").toLowerCase();
-        if (ext && !(ALLOWED_EXTENSIONS as readonly string[]).includes(ext)) {
-          skipped++;
-          continue;
-        }
-        // creationTime llega en unidad variable según el asset (segundos o
-        // milisegundos) y 0 cuando falta EXIF/DATE_TAKEN — usar modificationTime
-        // si falta, o fallback estable determinista (nunca Date.now()).
-        const rawTime =
-          a.creationTime > 0
-            ? a.creationTime
-            : (a.modificationTime ?? 0) > 0
-              ? a.modificationTime
-              : 0;
-        let stableFallback = 1577836800000;
-        if (!rawTime && a.id) {
-          let hash = 0;
-          for (let i = 0; i < a.id.length; i++) hash = (hash * 31 + a.id.charCodeAt(i)) >>> 0;
-          stableFallback += hash % 86400000;
-        }
-        // Sin DATE_TAKEN: primero la fecha del nombre (no cambia al copiar), luego la de modificación.
-        const fromName = a.creationTime > 0 ? null : dateFromFilename(a.filename);
-        const creationTime =
-          fromName ??
-          (rawTime > 0
-            ? toWallClockUtc(rawTime < 1e12 ? rawTime * 1000 : rawTime)
-            : stableFallback);
-        batch.push({
-          id: a.id,
-          uri: a.uri,
-          filename: a.filename,
-          mediaType: a.mediaType === MediaLibrary.MediaType.video ? "video" : "photo",
-          creationTime,
-        });
-        added++;
-      }
       // Una transacción por página: ~200 INSERT OR IGNORE amortizados.
-      await enqueueAssetsBatch(batch);
+      await enqueueAssetsBatch(collectPageAssets(page.assets, albumId));
       after = page.hasNextPage ? page.endCursor : undefined;
     } while (after);
+
+    // En Android, `createdAfter` filtra por `datetaken > X`. Los archivos sin EXIF
+    // (fotos de WhatsApp, capturas, PNG/WebP, descargas) tienen `datetaken IS NULL`
+    // en MediaStore y SQL los excluye de `datetaken > X`. Complementamos el escaneo
+    // incremental con una pasada acotada por `DATE_MODIFIED DESC`, cortando en cuanto
+    // alcanzamos elementos anteriores a `createdAfter` (1 sola página en bibliotecas grandes).
+    if (createdAfter !== undefined) {
+      const modSortKey =
+        MediaLibrary.SortBy?.modificationTime ?? ("modificationTime" as MediaLibrary.SortByValue);
+      let modAfter: string | undefined;
+      do {
+        const page = await MediaLibrary.getAssetsAsync({
+          first: 200,
+          after: modAfter,
+          mediaType: mediaTypes,
+          sortBy: [[modSortKey, false]],
+          ...(albumId !== undefined ? { album: albumId } : {}),
+        });
+        if (page.assets.length === 0) break;
+
+        let reachedOlderThanWindow = false;
+        const recentAssets: MediaLibrary.Asset[] = [];
+        for (const a of page.assets) {
+          const rawMod = a.modificationTime ?? 0;
+          const modMs = rawMod > 0 ? (rawMod < 1e12 ? rawMod * 1000 : rawMod) : 0;
+          if (modMs > 0 && modMs < createdAfter) {
+            reachedOlderThanWindow = true;
+            break;
+          }
+          recentAssets.push(a);
+        }
+
+        await enqueueAssetsBatch(collectPageAssets(recentAssets, albumId));
+        if (reachedOlderThanWindow) break;
+        modAfter = page.hasNextPage ? page.endCursor : undefined;
+      } while (modAfter);
+    }
   }
 
   if (syncedAlbumIds === null) {
@@ -208,7 +235,7 @@ export async function scanDeviceGalleryIncremental(
           uri: asset.uri,
           filename: asset.filename || `asset_${asset.id}`,
           mediaType: asset.mediaType === "video" ? "video" : "photo",
-          creationTime: creationTimeMs,
+          creationTime: resolveAssetCaptureTime(asset),
         });
       }
 

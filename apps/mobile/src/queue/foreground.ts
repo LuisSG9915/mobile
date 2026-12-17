@@ -117,7 +117,11 @@ const START_COOLDOWN_MS = 60_000;
 export function startUploadForeground(): void {
   const mod = getNativeModule();
   if (!mod || started) return;
-  if (Date.now() < cooldownUntil && AppState.currentState !== "active") return;
+  // Android 12+/15+ prohíbe arrancar un FGS `dataSync` sin Activity en primer plano
+  // (p. ej. corrida headless de WorkManager tras BOOT_COMPLETED). Al pasar AppState
+  // a `active`, `runner.ts` invoca `startUploadForeground()` y lo promueve.
+  if (AppState.currentState !== "active") return;
+  if (Date.now() < cooldownUntil) return;
 
   const text = describeUploadNotification(useSyncProgress.getState());
   const token = ++startToken;
@@ -126,16 +130,26 @@ export function startUploadForeground(): void {
   lastBody = text.body;
   lastSentAt = Date.now();
 
+  const resetFailedStart = () => {
+    if (token !== startToken) return;
+    started = false;
+    lastBody = "";
+    lastSentAt = 0;
+    cooldownUntil = Date.now() + START_COOLDOWN_MS;
+  };
+
   void mod
     .start(text.title, text.body)
-    .then(() => mod.update(text.title, text.body, text.percent, 100).catch(() => {}))
-    .catch(() => {
-      if (token !== startToken) return;
-      started = false;
-      lastBody = "";
-      lastSentAt = 0;
-      cooldownUntil = Date.now() + START_COOLDOWN_MS;
-    });
+    .then((ok) => {
+      // UploadForegroundModule.kt captura ForegroundServiceStartNotAllowedException
+      // en segundo plano/headless tras reinicio y resuelve `false` sin rechazar.
+      if (ok === false) {
+        resetFailedStart();
+        return;
+      }
+      return mod.update(text.title, text.body, text.percent, 100).catch(() => {});
+    })
+    .catch(resetFailedStart);
 }
 
 export function updateUploadForeground(state: SyncProgressState): void {

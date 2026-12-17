@@ -315,5 +315,44 @@
     "rootCause": "：① use-hybrid-gallery localAssetsCache ， 'all|synced'  syncedAlbumIds ；② FlashList 2.0.2  data （1161→2→1161），。",
     "fix": "① localAssetsCache  Map  scopeKey 3，，；② index.tsx  FlashList  key={filter|album|synced|before|columns}，。：→X、Todo→Videos→Todo 。",
     "proposal": "search.tsx y trash.tsx corregidos con key-hack (FlashList 2.0.2). albums/[id].tsx usa FlatList (no afectado por el bug de reciclado). Fix definitivo: upgrade a flash-list ≥2.3.x."
+  },
+  {
+    "id": "H-029",
+    "title": "Respaldo headless tras adb reboot fallaba en Android 15+/16 por tres causas combinadas",
+    "area": "mobile-native",
+    "severity": "alta",
+    "status": "resuelto",
+    "evidence": "Prueba real en emulador Android 16 (sdk_gphone16k_arm64, targetSdk 36): 1) `main: expo-router/entry` no evaluaba `_layout.tsx` sin Activity, por lo que WorkManager fallaba con `W ReactNativeJS: No task registered for key expo-task-manager`; 2) en escaneo incremental `createdAfter` generaba `AND datetaken > X`, excluyendo todo archivo sin EXIF (`datetaken IS NULL`, p. ej. fotos de WhatsApp, PNG/WebP, capturas); 3) `processQueue` llamaba `startUploadForeground()` en modo headless tras `BOOT_COMPLETED`, tumbando el proceso con `ForegroundServiceStartNotAllowedException: FGS type dataSync not allowed to start from BOOT_COMPLETED!`. Corregido y verificado con `adb reboot` en frío (sin abrir MainActivity): JOB reprogramado en `BOOT_COMPLETED`, 16/16 fotos sin EXIF subidas headless en 14.4 s (`concurrency: 3`, 0 crashes), kill/resume multipart 25.8 MB completado en 5.8 s reusando `upload_id`, y lote grande (2.016 fotos en MediaStore) estable en ~218-248 MiB PSS (`0 KB` swap, 0 ANRs).",
+    "proposal": "1) Entrypoint global `apps/mobile/index.js` que importa `./src/queue/background` antes de `expo-router/entry` (con test en `scripts/android-release.test.mjs`); 2) pasada incremental complementaria por `DATE_MODIFIED DESC` acotada por ventana en `scanner.ts`; 3) guardia `AppState === active` + `currentActivity != null` + `runCatching` en `UploadForegroundService.onStartCommand`.",
+    "effort": "M",
+    "relatedTests": [
+      "entrypoint móvil registra la tarea headless antes de expo-router/entry",
+      "en escaneo incremental descubre fotos sin EXIF (datetaken NULL en Android) vía modificationTime y corta al salir de la ventana",
+      "no intenta arrancar el FGS si la app está en segundo plano o headless (evita crash BOOT_COMPLETED en Android 15+)"
+    ]
+  },
+  {
+    "id": "H-030",
+    "title": "Volcado de wrangler d1 export --table no era restaurable en D1 remoto y omitía los 22 índices secundarios",
+    "area": "ops",
+    "severity": "alta",
+    "status": "resuelto",
+    "evidence": "Durante el simulacro remoto real sobre `photos-db-restore`, el SQL generado con `wrangler d1 export --table ...` falló con `no such table: main.user: SQLITE_ERROR` porque D1 remoto ejecuta con `PRAGMA foreign_keys = ON` y `sqlite_master` listaba `account` y `media` antes que `user`. Además `d1 export --table` omitía los 22 índices secundarios (incluidos UNIQUE `media_user_sha`, `user_email_unique`, `idx_album_share_token`), las tablas `session`/`verification` vacías y `media_fts` + triggers; el dry-run local no lo detectaba porque corría `sqlite3` sin `-bail` y con `foreign_keys = OFF`.",
+    "proposal": "Resuelto con `scripts/export-d1-backup.mjs` + `scripts/lib/d1-backup.mjs` (orden topológico padre→hijo de tablas y filas, 22 índices, `session`/`verification` vacías, `media_fts` y 4 triggers en un solo archivo SQL) y validación `sqlite3 -bail :memory:` con `PRAGMA foreign_keys = ON` en `.github/workflows/backup-d1.yml`. Verificado en simulacro remoto completo en 10 s con paridad 16/16 (`docs/ops/RESTORE_DRILL.md`).",
+    "effort": "M",
+    "relatedTests": [
+      "produce un SQL restaurable en sqlite3 con PRAGMA foreign_keys = ON, índices UNIQUE y FTS5 poblado"
+    ]
+  },
+  {
+    "id": "H-031",
+    "title": "Android MediaProvider ignora DATE_TAKEN al restaurar imágenes sin EXIF (datetaken queda NULL)",
+    "area": "mobile-native",
+    "severity": "baja",
+    "status": "pendiente",
+    "evidence": "En el ensayo de restauración en teléfono limpio sobre Android 16 (`sdk_gphone16k_arm64`), las 16 fotos sin EXIF se restauraron bit a bit (SHA-256 idéntico, `DCIM/Restaurado/`, 0 re-subidas al re-escanear), pero `Verificar restauración` reportó `Fecha de captura ausente en MediaStore` porque `ModernMediaScanner` de AOSP ignora `ContentValues.put(DATE_TAKEN)` en `Images` sin EXIF al pasar `IS_PENDING` de 1 a 0.",
+    "proposal": "En `UploadForegroundModule.kt` (`saveRestoredMedia`), fijar `DATE_MODIFIED` (`millis / 1000`) / `Os.futimes` sobre el descriptor antes de publicar `IS_PENDING = 0`, y en `readMediaRow` caer a `DATE_MODIFIED * 1000` cuando `DATE_TAKEN` sea `null`.",
+    "effort": "XS",
+    "relatedTests": []
   }
 ]

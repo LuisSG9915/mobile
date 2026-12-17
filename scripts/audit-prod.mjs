@@ -18,11 +18,16 @@ import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { evaluateAuditReport } from "./lib/ops-alerts.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const WRANGLER = path.join(ROOT, "node_modules", "wrangler", "bin", "wrangler.js");
 const args = process.argv.slice(2);
 const LOCAL = args.includes("--local");
+const CHECK = args.includes("--check");
+const maxOrphans = args.includes("--max-orphans")
+  ? Number(args[args.indexOf("--max-orphans") + 1]) || 0
+  : 0;
 const jsonOut = args.includes("--json") ? args[args.indexOf("--json") + 1] : null;
 
 const H = 3600_000;
@@ -124,6 +129,7 @@ const QUERIES = [
      union all select r2_key_original as k, status from media
      union all select r2_key_preview as k, status from media where r2_key_preview is not null`,
   ],
+  ["cron_state", `select value from system_state where key = 'cron_last_run'`],
 ];
 
 function runD1() {
@@ -281,3 +287,14 @@ if (report.r2?.skipped) {
 }
 
 if (jsonOut) console.log(`\nJSON crudo en ${jsonOut}`);
+
+if (CHECK) {
+  report.cron_heartbeat = report.cron_state?.[0]?.value ?? null;
+  const verdict = evaluateAuditReport(report, { now, maxOrphans });
+  if (!verdict.ok) {
+    console.error("\n✗ Falló la verificación de SLOs/integridad (--check):");
+    for (const f of verdict.failures) console.error(`  ::error::${f}`);
+    process.exit(1);
+  }
+  console.log("\n✓ Verificación --check superada (sin deriva, sin anomalías y cron al día).");
+}

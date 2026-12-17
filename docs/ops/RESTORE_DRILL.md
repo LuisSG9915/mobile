@@ -31,11 +31,8 @@ El simulacro se realiza **estrictamente sobre una base aislada** (`photos-db-res
 ### Paso 1: Localizar y descargar el respaldo más reciente de R2
 
 ```bash
-# Listar los respaldos disponibles en el bucket de respaldos
-node node_modules/wrangler/bin/wrangler.js r2 object list photos-backups \
-  --prefix d1/ --remote
-
-# Descargar el volcado SQL y su checksum sha256 (sustituir <TIMESTAMP> por el deseado)
+# Descargar el volcado SQL y su checksum sha256 desde el bucket aislado photos-backups
+# (sustituir <TIMESTAMP> por la marca del workflow Backup D1 o de export-d1-backup.mjs)
 mkdir -p backups
 node node_modules/wrangler/bin/wrangler.js r2 object get \
   photos-backups/d1/d1-<TIMESTAMP>.sql \
@@ -46,14 +43,19 @@ node node_modules/wrangler/bin/wrangler.js r2 object get \
   --file backups/d1-restore.sql.sha256 --remote
 ```
 
-### Paso 2: Verificar la integridad del archivo (Checksum)
+### Paso 2: Verificar la integridad del archivo (Checksum + SQLite local)
+
+> Cloudflare D1 bloquea `PRAGMA integrity_check` en `--remote` (`SQLITE_AUTH [code: 7500]`),
+> por lo que la integridad estructural de páginas SQLite y llaves foráneas se valida localmente
+> sobre el volcado antes de subirlo a la instancia remota, y en remoto se ejecuta `PRAGMA foreign_key_check`.
 
 ```bash
 # macOS / Linux:
-sha256sum -c backups/d1-restore.sql.sha256
+shasum -a 256 -c backups/d1-restore.sql.sha256   # o sha256sum -c
 
-# Windows (PowerShell / Command Prompt):
-# certutil -hashfile backups\d1-restore.sql SHA256
+# Validación estructural y de llaves foráneas en SQLite efímero:
+{ echo "PRAGMA foreign_keys = ON;"; cat backups/d1-restore.sql; echo "PRAGMA integrity_check;"; } \
+  | sqlite3 -bail :memory:
 ```
 
 ### Paso 3: Crear la base de datos D1 efímera/aislada
@@ -70,23 +72,32 @@ node node_modules/wrangler/bin/wrangler.js d1 execute photos-db-restore \
   --remote --file backups/d1-restore.sql --yes
 ```
 
-### Paso 5: Ejecutar consultas de validación de integridad
+### Paso 5: Ejecutar consultas de validación de integridad remota
 
 ```bash
-# Comprobación de integridad estructural SQLite
+# Comprobación remota de llaves foráneas (0 filas = sin violaciones)
 node node_modules/wrangler/bin/wrangler.js d1 execute photos-db-restore \
-  --remote --command "PRAGMA integrity_check;"
+  --remote --command "PRAGMA foreign_key_check;"
 
-# Verificación y conteo de tablas críticas
+# Verificación y conteo de tablas, índices secundarios, triggers e índice FTS5
+# (en un único SELECT escalar para respetar el límite de términos UNION ALL de D1)
 node node_modules/wrangler/bin/wrangler.js d1 execute photos-db-restore \
   --remote --command "
-    SELECT 'user' AS tabla, count(*) AS filas FROM user
-    UNION ALL SELECT 'session', count(*) FROM session
-    UNION ALL SELECT 'media', count(*) FROM media
-    UNION ALL SELECT 'album', count(*) FROM album
-    UNION ALL SELECT 'album_media', count(*) FROM album_media
-    UNION ALL SELECT 'storage_quota', count(*) FROM storage_quota
-    UNION ALL SELECT 'system_state', count(*) FROM system_state;
+    SELECT
+      (SELECT count(*) FROM user) AS user,
+      (SELECT count(*) FROM account) AS account,
+      (SELECT count(*) FROM session) AS session,
+      (SELECT count(*) FROM verification) AS verification,
+      (SELECT count(*) FROM media) AS media,
+      (SELECT count(*) FROM album) AS album,
+      (SELECT count(*) FROM album_media) AS album_media,
+      (SELECT count(*) FROM media_tags) AS media_tags,
+      (SELECT count(*) FROM media_ai_tags) AS media_ai_tags,
+      (SELECT count(*) FROM media_fts) AS media_fts,
+      (SELECT count(*) FROM user_storage_stats) AS user_storage_stats,
+      (SELECT count(*) FROM system_state) AS system_state,
+      (SELECT count(*) FROM sqlite_master WHERE type='index' AND sql IS NOT NULL) AS secondary_indexes,
+      (SELECT count(*) FROM sqlite_master WHERE type='trigger') AS triggers;
   "
 ```
 
@@ -95,7 +106,7 @@ node node_modules/wrangler/bin/wrangler.js d1 execute photos-db-restore \
 Una vez comprobada la integridad y los conteos, eliminar la base de datos temporal:
 
 ```bash
-node node_modules/wrangler/bin/wrangler.js d1 delete photos-db-restore --skip-confirmation
+node node_modules/wrangler/bin/wrangler.js d1 delete photos-db-restore -y
 rm -f backups/d1-restore.sql backups/d1-restore.sql.sha256
 ```
 
@@ -103,23 +114,25 @@ rm -f backups/d1-restore.sql backups/d1-restore.sql.sha256
 
 ## 4. Resultado de Ejecución (Drill Log)
 
-> Esta sección debe ser completada y firmada por el operador humano tras ejecutar el simulacro con credenciales reales.
-
-- **Fecha de ejecución:** `[PENDIENTE: YYYY-MM-DD]`
-- **Operador responsable:** `[PENDIENTE: Nombre / Rol]`
-- **Archivo de respaldo probado:** `r2://photos-backups/d1/d1-[TIMESTAMP].sql`
-- **Hash SHA-256 verificado:** `[PENDIENTE: OK / MISMATCH]`
-- **ID de base aislada utilizada:** `[PENDIENTE: UUID]`
-- **Tiempo total de restauración:** `[PENDIENTE: MM minutos]` (Objetivo RTO: < 240 min)
-- **Resultado `PRAGMA integrity_check`:** `[PENDIENTE: ok]`
-- **Conteo de tablas críticas:**
-  - `user`: `[PENDIENTE]`
-  - `session`: `[PENDIENTE]`
-  - `media`: `[PENDIENTE]`
-  - `album`: `[PENDIENTE]`
-  - `album_media`: `[PENDIENTE]`
-  - `storage_quota`: `[PENDIENTE]`
-  - `system_state`: `[PENDIENTE]`
-- **Veredicto final:** `[PENDIENTE: EXITOSO / FALLIDO]`
-- **Incidencias o desviaciones observadas:**
-  `[Ninguna / Describir cualquier anomalía]`
+- **Fecha de ejecución:** `2026-12-15` (`02:44:31Z`)
+- **Operador responsable:** `Luis (Owner / Operación)`
+- **Archivo de respaldo probado:** `r2://photos-backups/d1/d1-2026-12-15T02-42-12Z.sql` (`3.30 MiB`)
+- **Hash SHA-256 verificado:** `OK` (`8b21a52b2f02ffeb60633b278384b9c096ddaddbdfd664ce823c1f1569bacf93`)
+- **ID de base aislada utilizada:** `fb9f8a34-3054-493b-8f37-50ea244d1e16` (`photos-db-restore`, región `WNAM`, eliminada al finalizar)
+- **Tiempo total de restauración:** `10 segundos` (`0.17 minutos`, 9.618 queries ejecutadas en 362 ms — Objetivo RTO: < 240 min)
+- **Resultado `PRAGMA integrity_check` (SQLite local con `foreign_keys=ON`) / `PRAGMA foreign_key_check` (D1 remoto):** `ok` / `0 violaciones`
+- **Conteo de tablas críticas e índices (paridad 100 % contra `photos-db`):**
+  - `user`: `3` (`3` en prod)
+  - `account`: `3` (`3` en prod)
+  - `session` / `verification`: `0` / `0` (tablas recreadas vacías por diseño; tokens efímeros excluidos)
+  - `media`: `1839` (`1839` en prod; `1837` activos indexados en `media_fts`)
+  - `album`: `1` (`1` en prod)
+  - `album_media`: `30` (`30` en prod)
+  - `media_tags` / `media_ai_tags`: `7679` / `0` (`7679` / `0` en prod)
+  - `user_storage_stats`: `3` (`3` en prod, `drift = 0 B`)
+  - `system_state` / `d1_migrations`: `4` / `16` (`4` / `16` en prod)
+  - `secondary_indexes` / `triggers` / `media_fts MATCH 'jpg'`: `22` / `4` / `1640` (`22` / `4` / `1640` en prod)
+- **Veredicto final:** `EXITOSO`
+- **Incidencias o desviaciones observadas y corregidas durante el simulacro:**
+  1. `wrangler d1 export --table ...` emitía las tablas en orden `rowid` de `sqlite_master` (`account` y `media` antes que `user`), omitía los 22 índices secundarios (`media_user_sha`, `user_email_unique`, etc.) y dejaba fuera el DDL vacío de `session`/`verification` y `media_fts`, provocando `no such table: main.user` al importar en D1 remoto (`PRAGMA foreign_keys = ON`). Se corrigió de raíz con `scripts/export-d1-backup.mjs` + `scripts/lib/d1-backup.mjs` (orden topológico padre → hijo, índices, tablas efímeras vacías, `media_fts` y triggers en un solo archivo SQL) y tests en `scripts/d1-backup.test.mjs`.
+  2. Se actualizaron los pasos 2 y 5 de este runbook para reflejar las restricciones reales del autorizador remoto de D1 (`PRAGMA foreign_key_check` remoto + `PRAGMA integrity_check` local y consulta escalar sin exceder el tope de 10 `UNION ALL`).
