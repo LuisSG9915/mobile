@@ -1,7 +1,10 @@
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { SQLInputValue } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VECTOR_SIZE, vectorToBytes } from "./cluster";
 import type { PhotoInput } from "./types";
+
+// Con un import normal, Vite intenta empaquetar node:sqlite en Node 22 y falla.
+const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
 
 /** Base real en memoria (node:sqlite) con la misma forma que expo-sqlite. */
 const h = vi.hoisted(() => ({ user: "u1" as string | null, db: null as unknown }));

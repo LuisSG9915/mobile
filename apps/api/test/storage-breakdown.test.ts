@@ -44,26 +44,31 @@ describe("GET /v1/user/storage/breakdown", () => {
   });
 
   it("desglosa fotos, vídeos, papelera, crecimiento 30d y coste R2", async () => {
-    const { cookie } = await createUser();
+    const { cookie, userId: uid } = await createUser();
 
     const uploadReady = async (overrides: Parameters<typeof initBody>[0]) => {
+      const body = initBody(overrides);
       const init = await SELF.fetch(
         "http://localhost/v1/uploads/init",
         authed(cookie, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify(initBody(overrides)),
+          body: JSON.stringify(body),
         }),
       );
       expect(init.status).toBe(201);
       const data = await j(init);
+      // El API no expone las claves R2: son las canónicas por usuario y sha256.
       await env.BUCKET.put(
-        data.r2KeyOriginal,
-        new Uint8Array(Number(overrides?.fileSize ?? 200_000)),
+        `users/${uid}/originals/${body.sha256}.${body.ext}`,
+        new Uint8Array(body.fileSize),
       );
-      await env.BUCKET.put(data.r2KeyThumb, new Uint8Array(Number(overrides?.thumbSize ?? 8_000)));
+      await env.BUCKET.put(
+        `users/${uid}/thumbs/${body.sha256}.webp`,
+        new Uint8Array(body.thumbSize),
+      );
       const complete = await SELF.fetch(
-        `http://localhost/v1/uploads/${data.mediaId}/complete`,
+        `http://localhost/v1/uploads/${data.id}/complete`,
         authed(cookie, { method: "POST" }),
       );
       expect(complete.status).toBe(200);
