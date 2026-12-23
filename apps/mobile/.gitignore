@@ -44,3 +44,7 @@ yarn-error.*
 !modules/**/android/**
 !modules/**/ios/**
 !modules/**/src/**
+
+
+# Build output of local modules (must follow the negations above)
+modules/**/android/build/
