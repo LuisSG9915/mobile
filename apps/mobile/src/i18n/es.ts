@@ -508,6 +508,8 @@ export const t = {
     account: "Cuenta",
     storage: "Almacenamiento",
     storageUsed: (used: string) => `${used} usados`,
+    storageOfQuota: (used: string, max: string) => `${used} de ${max}`,
+    storageBreakdownLink: "Ver desglose y coste",
     photosBackedUp: (n: number) => `${n} elementos respaldados`,
     cleaner: "Limpiar fotos similares",
     cleanerHint: "Detecta ráfagas y fotos repetidas",
@@ -551,6 +553,51 @@ export const t = {
     reconcileConfirm: (email: string) => `¿Deseas recalcular el almacenamiento de ${email}?`,
     reconcileSuccess: "Almacenamiento reconciliado correctamente",
     reconcileError: "Error al reconciliar almacenamiento",
+    editQuota: "Ajustar cuota",
+    quotaUpdated: "Cuota actualizada correctamente",
+    quotaUpdateError: "No se pudo actualizar la cuota",
+    monthlyCostLabel: "Coste R2 estimado",
+    budgetAlertExceeded: (usd: string) => `Supera el aviso de gasto (${usd}/mes)`,
+  },
+  storagePanel: {
+    title: "Capacidad y coste",
+    quotaSection: "Cuota actual",
+    usedOf: (used: string, max: string) => `${used} de ${max}`,
+    available: (free: string) => `${free} disponibles`,
+    reserved: (b: string) => `${b} en subida pendiente`,
+    breakdownSection: "Desglose por tipo",
+    photos: "Fotos",
+    videos: "Vídeos",
+    trash: "Papelera",
+    derivativesHint: (b: string) => `Incluye ${b} en miniaturas y vistas previas.`,
+    emptyTrashCta: "Vaciar papelera",
+    costSection: "Coste estimado en Cloudflare R2",
+    pricingFormula: "0,015 USD/GB/mes · 10 GB gratis · 0 USD de egress",
+    currentCost: "Coste mensual actual",
+    freeTierNote: "Dentro del tramo gratuito (≤ 10 GB)",
+    growthSection: "Ritmo y proyección",
+    last30Days: "Últimos 30 días",
+    projection3m: "En 3 meses",
+    projection12m: "En 12 meses",
+    daysUntilFull: (days: number) =>
+      days === 0
+        ? "Cuota llena: amplíala o libera espacio para seguir subiendo."
+        : days < 30
+          ? `Al ritmo actual llenarás tu cuota en ~${days} días.`
+          : `Al ritmo actual llenarás tu cuota en ~${Math.round(days / 30)} meses.`,
+    noGrowthYet: "Sin subidas en los últimos 30 días para proyectar crecimiento.",
+    quotaWarningTitle: "Cuota casi llena",
+    quotaCriticalTitle: "Cuota al límite",
+    quotaWarningBody:
+      "Si vas a migrar una biblioteca grande, amplía tu cuota antes de importar para evitar cortes.",
+    budgetWarningTitle: "Aviso de gasto mensual",
+    budgetWarningBody: (current: string, budget: string) =>
+      `El coste estimado (${current}/mes) alcanza o supera el umbral de aviso (${budget}/mes).`,
+    projectedBudgetWarningBody: (projected: string, budget: string) =>
+      `Al ritmo actual, en 12 meses superarías el umbral de aviso (${projected}/mes vs ${budget}/mes).`,
+    simulatorTitle: "Simular tamaño de biblioteca",
+    simulatorHint: "Calcula cuánto costaría en R2 si importas tu biblioteca de Google Fotos:",
+    manageQuotasAdmin: "Ajustar cuotas de usuarios (admin)",
   },
   errors: {
     network: "Sin conexión. Revisa tu red.",

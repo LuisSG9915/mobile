@@ -243,32 +243,53 @@ export default function SettingsScreen() {
           <Text className="text-sm text-neutral-500">{session?.user.email}</Text>
         </Card>
 
-        <Card className="gap-3">
-          <Text className="text-xs font-semibold text-neutral-400 uppercase">
-            {t.settings.storage}
-          </Text>
-          <View className="h-2.5 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden">
-            <View
-              className="h-full bg-accent rounded-full"
-              style={{
-                width: `${Math.min(100, storage.data?.usedPercent ?? 0)}%`,
-              }}
-            />
-          </View>
-          <View className="flex-row justify-between">
-            <Text className="text-sm text-neutral-600 dark:text-neutral-300">
-              {t.settings.storageUsed(formatBytes(storage.data?.usedBytes ?? 0))}
-            </Text>
-            <Text className="text-sm text-neutral-500">
-              {t.settings.photosBackedUp(stats.data?.count ?? 0)}
-            </Text>
-          </View>
-          {stats.data?.lastUploadAt ? (
-            <Text className="text-xs text-neutral-400">
-              {t.backup.lastBackup(formatRelative(stats.data.lastUploadAt))}
-            </Text>
-          ) : null}
-        </Card>
+        <Pressable onPress={() => router.push("/storage")} accessibilityRole="button">
+          <Card className="gap-3">
+            <View className="flex-row items-center justify-between">
+              <Text className="text-xs font-semibold text-neutral-400 uppercase">
+                {t.settings.storage}
+              </Text>
+              <View className="flex-row items-center gap-1">
+                <Text className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                  {t.settings.storageBreakdownLink}
+                </Text>
+                <ChevronRight size={14} color="#6366f1" />
+              </View>
+            </View>
+            <View className="h-2.5 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden">
+              <View
+                className={`h-full rounded-full ${
+                  (storage.data?.usedPercent ?? 0) >= 95
+                    ? "bg-red-500"
+                    : (storage.data?.usedPercent ?? 0) >= 80
+                      ? "bg-amber-500"
+                      : "bg-accent"
+                }`}
+                style={{
+                  width: `${Math.min(100, storage.data?.usedPercent ?? 0)}%`,
+                }}
+              />
+            </View>
+            <View className="flex-row justify-between">
+              <Text className="text-sm text-neutral-600 dark:text-neutral-300">
+                {storage.data
+                  ? t.settings.storageOfQuota(
+                      formatBytes(storage.data.usedBytes),
+                      formatBytes(storage.data.maxBytes),
+                    )
+                  : t.settings.storageUsed(formatBytes(0))}
+              </Text>
+              <Text className="text-sm text-neutral-500">
+                {t.settings.photosBackedUp(stats.data?.count ?? 0)}
+              </Text>
+            </View>
+            {stats.data?.lastUploadAt ? (
+              <Text className="text-xs text-neutral-400">
+                {t.backup.lastBackup(formatRelative(stats.data.lastUploadAt))}
+              </Text>
+            ) : null}
+          </Card>
+        </Pressable>
 
         {syncedLocal.assetIds.length > 0 ? (
           <Card className="gap-3">

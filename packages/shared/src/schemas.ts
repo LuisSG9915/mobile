@@ -6,6 +6,7 @@ import {
   SYNC_STATUSES,
   TIMELINE_MAX_LIMIT,
 } from "./constants";
+import { MAX_QUOTA_BYTES, MIN_QUOTA_BYTES } from "./storage-cost";
 
 export const sha256Hex = z
   .string()
@@ -310,6 +311,41 @@ export const storageResponseSchema = z.object({
   usedPercent: z.number(),
 });
 
+export const storageBucketStatSchema = z.object({
+  bytes: z.number(),
+  count: z.number(),
+});
+
+export const storageBreakdownResponseSchema = z.object({
+  usedBytes: z.number(),
+  reservedBytes: z.number(),
+  maxBytes: z.number(),
+  mediaCount: z.number(),
+  usedPercent: z.number(),
+  photos: storageBucketStatSchema,
+  videos: storageBucketStatSchema,
+  trash: storageBucketStatSchema,
+  /** Miniaturas + vistas previas de elementos activos (ya incluidas en photos/videos). */
+  derivativesBytes: z.number(),
+  growth: z.object({
+    last30DaysBytes: z.number(),
+    last30DaysCount: z.number(),
+    projectedBytes3m: z.number(),
+    projectedBytes12m: z.number(),
+    daysUntilQuotaFull: z.number().nullable(),
+  }),
+  cost: z.object({
+    freeTierBytes: z.number(),
+    pricePerGbMonthUsd: z.number(),
+    currentMonthlyUsd: z.number(),
+    projected3mMonthlyUsd: z.number(),
+    projected12mMonthlyUsd: z.number(),
+    budgetAlertUsd: z.number(),
+    overBudget: z.boolean(),
+    projectedOverBudget: z.boolean(),
+  }),
+});
+
 export const downloadResponseSchema = z.object({
   /** URL prefirmada GET con Content-Disposition: attachment. */
   url: z.string(),
@@ -334,6 +370,24 @@ export const adminStorageResponseSchema = z.object({
   rows: z.array(adminStorageRowSchema),
   totalUsedBytes: z.number(),
   userCount: z.number(),
+  totalEstimatedMonthlyCostUsd: z.number(),
+  budgetAlertUsd: z.number(),
+  overBudget: z.boolean(),
+});
+
+export const adminUpdateQuotaSchema = z.object({
+  maxBytes: z
+    .number()
+    .int()
+    .min(MIN_QUOTA_BYTES, "La cuota mínima es 1 GB")
+    .max(MAX_QUOTA_BYTES, "La cuota máxima es 10 TB"),
+});
+
+export const adminUpdateQuotaResponseSchema = z.object({
+  ok: z.literal(true),
+  userId: z.string(),
+  previousMaxBytes: z.number(),
+  maxBytes: z.number(),
 });
 
 export const adminReconcileResponseSchema = z.object({
@@ -623,9 +677,13 @@ export type MediaDetail = z.infer<typeof mediaDetailSchema>;
 export type UpdateMediaInput = z.infer<typeof updateMediaSchema>;
 export type Stats = z.infer<typeof statsSchema>;
 export type StorageResponse = z.infer<typeof storageResponseSchema>;
+export type StorageBucketStat = z.infer<typeof storageBucketStatSchema>;
+export type StorageBreakdownResponse = z.infer<typeof storageBreakdownResponseSchema>;
 export type DownloadResponse = z.infer<typeof downloadResponseSchema>;
 export type AdminStorageRow = z.infer<typeof adminStorageRowSchema>;
 export type AdminStorageResponse = z.infer<typeof adminStorageResponseSchema>;
+export type AdminUpdateQuotaInput = z.infer<typeof adminUpdateQuotaSchema>;
+export type AdminUpdateQuotaResponse = z.infer<typeof adminUpdateQuotaResponseSchema>;
 export type AdminReconcileResponse = z.infer<typeof adminReconcileResponseSchema>;
 export type CreateAlbumInput = z.infer<typeof createAlbumSchema>;
 export type UpdateAlbumInput = z.infer<typeof updateAlbumSchema>;

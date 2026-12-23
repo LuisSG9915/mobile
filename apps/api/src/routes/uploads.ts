@@ -20,7 +20,7 @@ import {
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { getDb } from "../db/client";
 import { media } from "../db/schema";
-import type { AppEnv } from "../env";
+import { type AppEnv, defaultStorageQuotaBytes } from "../env";
 import { tagMediaItem } from "../lib/ai";
 import { aiDailyLimit, consumeAiQuota } from "../lib/ai-quota";
 import { geocodeMediaItem } from "../lib/geo";
@@ -338,11 +338,12 @@ export const uploadsApp = new OpenAPIHono<AppEnv>()
     }
     const bytesToReserve = existing?.status === "pending" ? 0 : totalBytes;
     if (bytesToReserve > 0) {
-      let ok = await reserveStorageQuota(db, user.id, bytesToReserve);
+      const defaultQuota = defaultStorageQuotaBytes(c.env);
+      let ok = await reserveStorageQuota(db, user.id, bytesToReserve, defaultQuota);
       if (!ok) {
         // Reconciliación reactiva ante cuota excedida: purga reservas obsoletas y recalcula el uso real
         await reconcileUserReservations(db, user.id);
-        ok = await reserveStorageQuota(db, user.id, bytesToReserve);
+        ok = await reserveStorageQuota(db, user.id, bytesToReserve, defaultQuota);
       }
       if (!ok) {
         recordApiMetric(c.env, "upload.init", {
@@ -733,11 +734,12 @@ export const uploadsApp = new OpenAPIHono<AppEnv>()
 
     const bytesToReserve = existing?.status === "pending" ? 0 : totalBytes;
     if (bytesToReserve > 0) {
-      let ok = await reserveStorageQuota(db, user.id, bytesToReserve);
+      const defaultQuota = defaultStorageQuotaBytes(c.env);
+      let ok = await reserveStorageQuota(db, user.id, bytesToReserve, defaultQuota);
       if (!ok) {
         // Reconciliación reactiva ante cuota excedida: purga reservas obsoletas y recalcula el uso real
         await reconcileUserReservations(db, user.id);
-        ok = await reserveStorageQuota(db, user.id, bytesToReserve);
+        ok = await reserveStorageQuota(db, user.id, bytesToReserve, defaultQuota);
       }
       if (!ok) {
         return c.json(

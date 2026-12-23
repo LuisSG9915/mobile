@@ -20,6 +20,7 @@ export const queryClient = new QueryClient({
 
 export const MEDIA_LIFECYCLE_QUERY_KEYS = [
   ["storage"],
+  ["storage-breakdown"],
   ["user-storage"],
   ["timeline"],
   ["timeline-months"],

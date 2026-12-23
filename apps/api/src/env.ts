@@ -1,3 +1,11 @@
+import {
+  BYTES_PER_GIB,
+  DEFAULT_MONTHLY_BUDGET_ALERT_USD,
+  MAX_QUOTA_BYTES,
+  MIN_QUOTA_BYTES,
+  STORAGE_QUOTA_BYTES,
+} from "@photos/shared";
+
 export type AiBinding = {
   run: (
     model: string,
@@ -57,6 +65,19 @@ export type Bindings = {
   /** Tope diario de elementos etiquetados con IA por usuario (por defecto 200). */
   AI_DAILY_LIMIT?: string;
 
+  /**
+   * Cuota por defecto para usuarios nuevos en GB (opcional; por defecto 20 GB).
+   * Los usuarios existentes conservan su `max_bytes` individual en `user_storage_stats`
+   * y pueden ajustarse desde `PATCH /v1/admin/users/:id/quota`.
+   */
+  DEFAULT_STORAGE_QUOTA_GB?: string;
+
+  /**
+   * Umbral mensual de aviso de gasto en R2 en USD (opcional; por defecto 5 USD/mes).
+   * Se expone en `/v1/user/storage/breakdown` y `/v1/admin/storage`.
+   */
+  R2_MONTHLY_BUDGET_ALERT_USD?: string;
+
   /** DSN de Sentry (secret). Sin él la telemetría queda desactivada. */
   SENTRY_DSN?: string;
   /** Entorno de Sentry; por defecto "production". */
@@ -68,6 +89,25 @@ export function webOrigins(env: Bindings): string[] {
     .split(",")
     .map((o) => o.trim())
     .filter(Boolean);
+}
+
+/** Cuota inicial en bytes para cuentas nuevas según DEFAULT_STORAGE_QUOTA_GB (fallback 20 GB). */
+export function defaultStorageQuotaBytes(env: Pick<Bindings, "DEFAULT_STORAGE_QUOTA_GB">): number {
+  const raw = env.DEFAULT_STORAGE_QUOTA_GB?.trim();
+  if (!raw) return STORAGE_QUOTA_BYTES;
+  const gb = Number(raw);
+  if (!Number.isFinite(gb) || gb <= 0) return STORAGE_QUOTA_BYTES;
+  const bytes = Math.round(gb * BYTES_PER_GIB);
+  return Math.min(MAX_QUOTA_BYTES, Math.max(MIN_QUOTA_BYTES, bytes));
+}
+
+/** Umbral de aviso de gasto mensual en R2 (USD) según R2_MONTHLY_BUDGET_ALERT_USD (fallback 5 USD). */
+export function monthlyBudgetAlertUsd(env: Pick<Bindings, "R2_MONTHLY_BUDGET_ALERT_USD">): number {
+  const raw = env.R2_MONTHLY_BUDGET_ALERT_USD?.trim();
+  if (!raw) return DEFAULT_MONTHLY_BUDGET_ALERT_USD;
+  const usd = Number(raw);
+  if (!Number.isFinite(usd) || usd < 0) return DEFAULT_MONTHLY_BUDGET_ALERT_USD;
+  return Math.round(usd * 100) / 100;
 }
 
 export type SessionUser = {

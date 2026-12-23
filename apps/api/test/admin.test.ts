@@ -1,4 +1,5 @@
 import { env, SELF } from "cloudflare:test";
+import { BYTES_PER_GIB } from "@photos/shared";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
 import { getDb } from "../src/db/client";
@@ -45,6 +46,9 @@ describe("admin", () => {
     expect(json.userCount).toBe(2);
     expect(json.rows.length).toBe(2);
     expect(json.totalUsedBytes).toBe(0);
+    expect(json.totalEstimatedMonthlyCostUsd).toBe(0);
+    expect(json.budgetAlertUsd).toBe(5);
+    expect(json.overBudget).toBe(false);
     expect(json.rows.map((r: { email: string }) => r.email)).toContain(ADMIN);
     for (const r of json.rows) {
       expect(r.usedBytes).toBe(0);
@@ -132,5 +136,63 @@ describe("admin", () => {
     const data2 = await j(recRes2);
     expect(data2.previous).toEqual({ usedBytes: 0, reservedBytes: 1_008_000 });
     expect(data2.current).toEqual({ usedBytes: 0, reservedBytes: 1_008_000 });
+  });
+
+  it("PATCH /v1/admin/users/:id/quota → ajusta la cuota individual y se refleja en /user/storage y /stats", async () => {
+    const { cookie: adminCookie } = await createAdmin();
+    const target = await createUser();
+    const newQuota = 200 * BYTES_PER_GIB;
+
+    // 401 sin sesión y 403 para no admin
+    const anon = await SELF.fetch(`http://localhost/v1/admin/users/${target.userId}/quota`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ maxBytes: newQuota }),
+    });
+    expect(anon.status).toBe(401);
+
+    const nonAdmin = await SELF.fetch(
+      `http://localhost/v1/admin/users/${target.userId}/quota`,
+      authed(target.cookie, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ maxBytes: newQuota }),
+      }),
+    );
+    expect(nonAdmin.status).toBe(403);
+
+    // 400 si la cuota es menor que 1 GB
+    const tooSmall = await SELF.fetch(
+      `http://localhost/v1/admin/users/${target.userId}/quota`,
+      authed(adminCookie, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ maxBytes: 1024 }),
+      }),
+    );
+    expect(tooSmall.status).toBe(400);
+
+    // 200 actualiza la cuota a 200 GB
+    const okRes = await SELF.fetch(
+      `http://localhost/v1/admin/users/${target.userId}/quota`,
+      authed(adminCookie, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ maxBytes: newQuota }),
+      }),
+    );
+    expect(okRes.status).toBe(200);
+    const updated = await j(okRes);
+    expect(updated.ok).toBe(true);
+    expect(updated.maxBytes).toBe(newQuota);
+
+    // Verificar en /v1/user/storage y /v1/stats
+    const storageRes = await SELF.fetch("http://localhost/v1/user/storage", authed(target.cookie));
+    expect(storageRes.status).toBe(200);
+    expect((await j(storageRes)).maxBytes).toBe(newQuota);
+
+    const statsRes = await SELF.fetch("http://localhost/v1/stats", authed(target.cookie));
+    expect(statsRes.status).toBe(200);
+    expect((await j(statsRes)).quotaBytes).toBe(newQuota);
   });
 });

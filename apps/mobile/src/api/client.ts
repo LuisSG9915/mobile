@@ -1,6 +1,7 @@
 import type {
   AdminReconcileResponse,
   AdminStorageResponse,
+  AdminUpdateQuotaResponse,
   AlbumDetailResponse,
   AlbumListResponse,
   AutoTagBatchResponse,
@@ -34,6 +35,7 @@ import type {
   SearchResponse,
   ShareAlbumResponse,
   Stats,
+  StorageBreakdownResponse,
   StorageResponse,
   TagsResponse,
   TimelineFilter,
@@ -260,11 +262,20 @@ export const api = {
 
   userStorage: (): Promise<StorageResponse> => apiFetch("/v1/user/storage").then((r) => r.json()),
 
+  userStorageBreakdown: (): Promise<StorageBreakdownResponse> =>
+    apiFetch("/v1/user/storage/breakdown").then((r) => r.json()),
+
   adminStorage: (): Promise<AdminStorageResponse> =>
     apiFetch("/v1/admin/storage").then((r) => r.json()),
 
   adminReconcile: (userId: string): Promise<AdminReconcileResponse> =>
     apiFetch(`/v1/admin/users/${userId}/reconcile`, { method: "POST" }).then((r) => r.json()),
+
+  adminUpdateQuota: (userId: string, maxBytes: number): Promise<AdminUpdateQuotaResponse> =>
+    apiFetch(`/v1/admin/users/${userId}/quota`, {
+      method: "PATCH",
+      body: JSON.stringify({ maxBytes }),
+    }).then((r) => r.json()),
 
   // Álbumes y Compartir
   albums: (params?: { cursor?: string; limit?: number }): Promise<AlbumListResponse> => {

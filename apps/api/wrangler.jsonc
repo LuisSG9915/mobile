@@ -38,6 +38,9 @@
     // Tope diario de elementos etiquetados con IA por usuario (acota el coste
     // de Workers AI; el contador vive en system_state y se reinicia cada día).
     "AI_DAILY_LIMIT": "200"
+    // Capacidad y presupuesto R2 (opcionales):
+    // - "DEFAULT_STORAGE_QUOTA_GB": "200" (cuota inicial para cuentas nuevas; por defecto 20 GB)
+    // - "R2_MONTHLY_BUDGET_ALERT_USD": "5" (umbral de aviso de gasto mensual en USD; por defecto 5)
     // Recuperación de contraseña (Resend):
     // - RESEND_API_KEY va como SECRET: `npx wrangler secret put RESEND_API_KEY`.
     // - EMAIL_FROM cuando haya dominio verificado en Resend, ej.:

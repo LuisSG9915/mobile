@@ -1,4 +1,11 @@
-import { STORAGE_QUOTA_BYTES } from "@photos/shared";
+import {
+  computeStorageProjection,
+  DEFAULT_MONTHLY_BUDGET_ALERT_USD,
+  R2_FREE_TIER_BYTES,
+  R2_PRICE_PER_GB_MONTH_USD,
+  STORAGE_QUOTA_BYTES,
+  type StorageBreakdownResponse,
+} from "@photos/shared";
 import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { media, userStorageStats } from "../db/schema";
@@ -31,8 +38,13 @@ export async function addStorageUsage(db: Db, userId: string, bytes: number): Pr
  * Si (used_bytes + reserved_bytes + bytes) > max_bytes, el WHERE falla y changes === 0,
  * rechazando la reserva para evitar sobrepasar la cuota concurrentemente.
  */
-export async function reserveStorageQuota(db: Db, userId: string, bytes: number): Promise<boolean> {
-  await getUsageBytes(db, userId);
+export async function reserveStorageQuota(
+  db: Db,
+  userId: string,
+  bytes: number,
+  defaultMaxBytes = STORAGE_QUOTA_BYTES,
+): Promise<boolean> {
+  await getUsageBytes(db, userId, defaultMaxBytes);
   const now = Date.now();
   const res = await db.run(
     sql`UPDATE user_storage_stats
@@ -98,7 +110,8 @@ export async function removeStorageUsageBulk(
 export async function getUsageBytes(
   db: Db,
   userId: string,
-): Promise<{ usedBytes: number; reservedBytes: number; maxBytes: number }> {
+  defaultMaxBytes = STORAGE_QUOTA_BYTES,
+): Promise<{ usedBytes: number; reservedBytes: number; maxBytes: number; mediaCount: number }> {
   const row = await db
     .select()
     .from(userStorageStats)
@@ -109,6 +122,7 @@ export async function getUsageBytes(
       usedBytes: row.usedBytes,
       reservedBytes: row.reservedBytes,
       maxBytes: row.maxBytes,
+      mediaCount: row.mediaCount,
     };
   }
 
@@ -132,18 +146,125 @@ export async function getUsageBytes(
 
   const usedBytes = aggReady?.bytes ?? 0;
   const reservedBytes = aggPending?.bytes ?? 0;
+  const mediaCount = aggReady?.cnt ?? 0;
   await db
     .insert(userStorageStats)
     .values({
       userId,
       usedBytes,
       reservedBytes,
-      maxBytes: STORAGE_QUOTA_BYTES,
-      mediaCount: aggReady?.cnt ?? 0,
+      maxBytes: defaultMaxBytes,
+      mediaCount,
       updatedAt: Date.now(),
     })
     .onConflictDoNothing();
-  return { usedBytes, reservedBytes, maxBytes: STORAGE_QUOTA_BYTES };
+  return { usedBytes, reservedBytes, maxBytes: defaultMaxBytes, mediaCount };
+}
+
+/**
+ * Actualiza la cuota individual de un usuario (`user_storage_stats.max_bytes`).
+ * Si el usuario aún no tiene fila en `user_storage_stats`, la materializa antes.
+ */
+export async function setUserStorageQuota(
+  db: Db,
+  userId: string,
+  maxBytes: number,
+  defaultMaxBytes = STORAGE_QUOTA_BYTES,
+): Promise<{ previousMaxBytes: number; maxBytes: number }> {
+  const current = await getUsageBytes(db, userId, defaultMaxBytes);
+  await db
+    .update(userStorageStats)
+    .set({ maxBytes, updatedAt: Date.now() })
+    .where(eq(userStorageStats.userId, userId));
+  return { previousMaxBytes: current.maxBytes, maxBytes };
+}
+
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Desglose detallado de almacenamiento del usuario (fotos, vídeos, papelera,
+ * crecimiento en los últimos 30 días, proyección y estimación de coste R2).
+ * Ejecuta una única query agregada sobre `media` del usuario.
+ */
+export async function getUserStorageBreakdown(
+  db: Db,
+  userId: string,
+  options?: { defaultMaxBytes?: number; budgetAlertUsd?: number; now?: number },
+): Promise<StorageBreakdownResponse> {
+  const now = options?.now ?? Date.now();
+  const since30d = now - THIRTY_DAYS_MS;
+  const defaultMaxBytes = options?.defaultMaxBytes ?? STORAGE_QUOTA_BYTES;
+  const budgetAlertUsd = options?.budgetAlertUsd ?? DEFAULT_MONTHLY_BUDGET_ALERT_USD;
+
+  const [usage, agg] = await Promise.all([
+    getUsageBytes(db, userId, defaultMaxBytes),
+    db
+      .select({
+        photosBytes: sql<number>`coalesce(sum(CASE WHEN ${media.deletedAt} IS NULL AND ${media.mediaType} = 'photo' THEN ${media.fileSize} + ${media.thumbSize} + coalesce(${media.previewSize}, 0) ELSE 0 END), 0)`,
+        photosCount: sql<number>`coalesce(sum(CASE WHEN ${media.deletedAt} IS NULL AND ${media.mediaType} = 'photo' THEN 1 ELSE 0 END), 0)`,
+        videosBytes: sql<number>`coalesce(sum(CASE WHEN ${media.deletedAt} IS NULL AND ${media.mediaType} = 'video' THEN ${media.fileSize} + ${media.thumbSize} + coalesce(${media.previewSize}, 0) ELSE 0 END), 0)`,
+        videosCount: sql<number>`coalesce(sum(CASE WHEN ${media.deletedAt} IS NULL AND ${media.mediaType} = 'video' THEN 1 ELSE 0 END), 0)`,
+        trashBytes: sql<number>`coalesce(sum(CASE WHEN ${media.deletedAt} IS NOT NULL THEN ${media.fileSize} + ${media.thumbSize} + coalesce(${media.previewSize}, 0) ELSE 0 END), 0)`,
+        trashCount: sql<number>`coalesce(sum(CASE WHEN ${media.deletedAt} IS NOT NULL THEN 1 ELSE 0 END), 0)`,
+        derivativesBytes: sql<number>`coalesce(sum(CASE WHEN ${media.deletedAt} IS NULL THEN ${media.thumbSize} + coalesce(${media.previewSize}, 0) ELSE 0 END), 0)`,
+        last30DaysBytes: sql<number>`coalesce(sum(CASE WHEN ${media.createdAt} >= ${since30d} THEN ${media.fileSize} + ${media.thumbSize} + coalesce(${media.previewSize}, 0) ELSE 0 END), 0)`,
+        last30DaysCount: sql<number>`coalesce(sum(CASE WHEN ${media.createdAt} >= ${since30d} THEN 1 ELSE 0 END), 0)`,
+      })
+      .from(media)
+      .where(and(eq(media.userId, userId), eq(media.status, "ready")))
+      .get(),
+  ]);
+
+  const photosBytes = Number(agg?.photosBytes ?? 0);
+  const photosCount = Number(agg?.photosCount ?? 0);
+  const videosBytes = Number(agg?.videosBytes ?? 0);
+  const videosCount = Number(agg?.videosCount ?? 0);
+  const trashBytes = Number(agg?.trashBytes ?? 0);
+  const trashCount = Number(agg?.trashCount ?? 0);
+  const derivativesBytes = Number(agg?.derivativesBytes ?? 0);
+  const last30DaysBytes = Number(agg?.last30DaysBytes ?? 0);
+  const last30DaysCount = Number(agg?.last30DaysCount ?? 0);
+
+  const usedPercent =
+    usage.maxBytes > 0
+      ? Math.min(100, Math.round((usage.usedBytes / usage.maxBytes) * 10000) / 100)
+      : 0;
+
+  const projection = computeStorageProjection({
+    usedBytes: usage.usedBytes,
+    maxBytes: usage.maxBytes,
+    last30DaysBytes,
+    budgetAlertUsd,
+  });
+
+  return {
+    usedBytes: usage.usedBytes,
+    reservedBytes: usage.reservedBytes,
+    maxBytes: usage.maxBytes,
+    mediaCount: usage.mediaCount,
+    usedPercent,
+    photos: { bytes: photosBytes, count: photosCount },
+    videos: { bytes: videosBytes, count: videosCount },
+    trash: { bytes: trashBytes, count: trashCount },
+    derivativesBytes,
+    growth: {
+      last30DaysBytes,
+      last30DaysCount,
+      projectedBytes3m: projection.projectedBytes3m,
+      projectedBytes12m: projection.projectedBytes12m,
+      daysUntilQuotaFull: projection.daysUntilQuotaFull,
+    },
+    cost: {
+      freeTierBytes: R2_FREE_TIER_BYTES,
+      pricePerGbMonthUsd: R2_PRICE_PER_GB_MONTH_USD,
+      currentMonthlyUsd: projection.currentMonthlyUsd,
+      projected3mMonthlyUsd: projection.projected3mMonthlyUsd,
+      projected12mMonthlyUsd: projection.projected12mMonthlyUsd,
+      budgetAlertUsd: projection.budgetAlertUsd,
+      overBudget: projection.overBudget,
+      projectedOverBudget: projection.projectedOverBudget,
+    },
+  };
 }
 
 /**
@@ -280,7 +401,18 @@ export async function reconcileUserStorage(
       set: { usedBytes, reservedBytes, mediaCount: count, updatedAt: now },
     });
 
-  return { usedBytes, reservedBytes, maxBytes: STORAGE_QUOTA_BYTES, mediaCount: count };
+  const saved = await db
+    .select({ maxBytes: userStorageStats.maxBytes })
+    .from(userStorageStats)
+    .where(eq(userStorageStats.userId, userId))
+    .get();
+
+  return {
+    usedBytes,
+    reservedBytes,
+    maxBytes: saved?.maxBytes ?? STORAGE_QUOTA_BYTES,
+    mediaCount: count,
+  };
 }
 
 /**

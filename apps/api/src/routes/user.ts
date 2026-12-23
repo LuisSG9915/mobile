@@ -2,7 +2,7 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import {
   errorSchema,
   okSchema,
-  STORAGE_QUOTA_BYTES,
+  storageBreakdownResponseSchema,
   storageResponseSchema,
   userAccountDeleteResponseSchema,
   userAccountDeleteSchema,
@@ -23,9 +23,10 @@ import {
   userStorageStats,
   user as userTable,
 } from "../db/schema";
-import type { AppEnv } from "../env";
+import { type AppEnv, defaultStorageQuotaBytes, monthlyBudgetAlertUsd } from "../env";
 import { presignGetDownload } from "../lib/s3";
 import { mapInChunks } from "../lib/slices";
+import { getUserStorageBreakdown } from "../lib/storage-stats";
 
 const err = (description: string) => ({
   content: { "application/json": { schema: errorSchema } },
@@ -43,6 +44,22 @@ const storageRoute = createRoute({
     200: {
       content: { "application/json": { schema: storageResponseSchema } },
       description: "Uso actual de la cuota",
+    },
+    401: err("Sin sesión"),
+  },
+});
+
+const storageBreakdownRoute = createRoute({
+  method: "get",
+  path: "/user/storage/breakdown",
+  tags: ["user"],
+  summary: "Desglose de almacenamiento, papelera, proyección y coste estimado en R2",
+  description:
+    "Desglosa el uso del usuario por tipo (fotos, vídeos), papelera, derivados, crecimiento en los últimos 30 días y proyección de coste mensual en Cloudflare R2.",
+  responses: {
+    200: {
+      content: { "application/json": { schema: storageBreakdownResponseSchema } },
+      description: "Desglose y proyección de almacenamiento",
     },
     401: err("Sin sesión"),
   },
@@ -133,12 +150,21 @@ export const userApp = new OpenAPIHono<AppEnv>()
       .get();
 
     const usedBytes = row?.usedBytes ?? 0;
-    const maxBytes = row?.maxBytes ?? STORAGE_QUOTA_BYTES;
+    const maxBytes = row?.maxBytes ?? defaultStorageQuotaBytes(c.env);
     const mediaCount = row?.mediaCount ?? 0;
     const usedPercent =
       maxBytes > 0 ? Math.min(100, Math.round((usedBytes / maxBytes) * 10000) / 100) : 0;
 
     return c.json({ usedBytes, maxBytes, mediaCount, usedPercent }, 200);
+  })
+  .openapi(storageBreakdownRoute, async (c) => {
+    const user = c.get("user");
+    const db = getDb(c.env.DB);
+    const breakdown = await getUserStorageBreakdown(db, user.id, {
+      defaultMaxBytes: defaultStorageQuotaBytes(c.env),
+      budgetAlertUsd: monthlyBudgetAlertUsd(c.env),
+    });
+    return c.json(breakdown, 200);
   })
   .openapi(sessionsRoute, async (c) => {
     const user = c.get("user");

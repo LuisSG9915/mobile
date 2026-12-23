@@ -10,15 +10,14 @@ import {
   okSchema,
   presignBatchRequestSchema,
   presignBatchResponseSchema,
-  STORAGE_QUOTA_BYTES,
   statsSchema,
   trashResponseSchema,
   updateMediaSchema,
 } from "@photos/shared";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb } from "../db/client";
-import { media } from "../db/schema";
-import type { AppEnv } from "../env";
+import { media, userStorageStats } from "../db/schema";
+import { type AppEnv, defaultStorageQuotaBytes } from "../env";
 import { tagMediaItem } from "../lib/ai";
 import { aiDailyLimit, consumeAiQuota } from "../lib/ai-quota";
 import { decodeCursor, encodeCursor } from "../lib/cursor";
@@ -696,21 +695,28 @@ export const mediaApp = new OpenAPIHono<AppEnv>()
   .openapi(statsRoute, async (c) => {
     const user = c.get("user");
     const db = getDb(c.env.DB);
-    const row = await db
-      .select({
-        count: sql<number>`count(*)`,
-        totalBytes: sql<number>`coalesce(sum(${media.fileSize}), 0)`,
-        lastUploadAt: sql<number | null>`max(${media.createdAt})`,
-      })
-      .from(media)
-      .where(and(eq(media.userId, user.id), eq(media.status, "ready"), isNull(media.deletedAt)))
-      .get();
+    const [row, quotaRow] = await Promise.all([
+      db
+        .select({
+          count: sql<number>`count(*)`,
+          totalBytes: sql<number>`coalesce(sum(${media.fileSize}), 0)`,
+          lastUploadAt: sql<number | null>`max(${media.createdAt})`,
+        })
+        .from(media)
+        .where(and(eq(media.userId, user.id), eq(media.status, "ready"), isNull(media.deletedAt)))
+        .get(),
+      db
+        .select({ maxBytes: userStorageStats.maxBytes })
+        .from(userStorageStats)
+        .where(eq(userStorageStats.userId, user.id))
+        .get(),
+    ]);
     return c.json(
       {
         count: row?.count ?? 0,
         totalBytes: row?.totalBytes ?? 0,
         lastUploadAt: row?.lastUploadAt ?? null,
-        quotaBytes: STORAGE_QUOTA_BYTES,
+        quotaBytes: quotaRow?.maxBytes ?? defaultStorageQuotaBytes(c.env),
       },
       200,
     );
