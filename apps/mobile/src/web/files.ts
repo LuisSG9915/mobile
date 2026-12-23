@@ -1,4 +1,5 @@
 import { ALLOWED_EXTENSIONS, VIDEO_EXTENSIONS } from "@photos/shared";
+import { toWallClockUtc } from "../lib/wall-clock";
 import { enqueueAsset } from "../queue/db";
 import * as store from "./queue-store";
 
@@ -14,7 +15,8 @@ store.onQueueClose(() => cache.clear());
 
 /**
  * Devuelve el File del asset: primero la caché de sesión, si no lo reconstruye
- * desde IndexedDB (`new File([data], name, {type, lastModified})`).
+ * desde IndexedDB (`new File(data, name, {type, lastModified})`), donde `data`
+ * son los trozos persistidos en orden.
  */
 export async function getFile(assetId: string): Promise<File | undefined> {
   const hit = cache.get(assetId);
@@ -23,7 +25,7 @@ export async function getFile(assetId: string): Promise<File | undefined> {
   if (!ctx) return undefined;
   const row = await store.loadFile(ctx.userId, assetId);
   if (!row) return undefined;
-  const file = new File([row.data], row.name, { type: row.type, lastModified: row.lastModified });
+  const file = new File(row.data, row.name, { type: row.type, lastModified: row.lastModified });
   cache.set(assetId, file);
   return file;
 }
@@ -31,11 +33,14 @@ export async function getFile(assetId: string): Promise<File | undefined> {
 export type PickResult = { added: number; failed: number; skipped: number };
 
 /**
- * Encola una lista de archivos File de forma SECUENCIAL (un arrayBuffer a la vez,
- * para no duplicar la RAM con N buffers). Cada archivo válido queda persistido
- * en IndexedDB junto a su fila de cola.
+ * Encola una lista de archivos File de forma SECUENCIAL. Cada archivo válido
+ * queda persistido en IndexedDB junto a su fila de cola; IndexedDB clona el
+ * Blob sin materializarlo en RAM.
  */
 export async function enqueueFiles(files: FileList | File[]): Promise<PickResult> {
+  // El selector es un gesto del usuario: es el mejor momento para pedir que el
+  // navegador no desaloje la cola pendiente.
+  store.requestPersistentStorage();
   let added = 0;
   let failed = 0;
   let skipped = 0;
@@ -53,7 +58,7 @@ export async function enqueueFiles(files: FileList | File[]): Promise<PickResult
           uri: id,
           filename: f.name,
           mediaType: VIDEO_EXTENSIONS.includes(ext) ? "video" : "photo",
-          creationTime: f.lastModified || Date.now(),
+          creationTime: toWallClockUtc(f.lastModified || Date.now()),
         },
         f,
       );

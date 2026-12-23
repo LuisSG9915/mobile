@@ -103,6 +103,41 @@ describe("pickAndEnqueue", () => {
     expect(await restored?.text()).toBe("contenido-jpg");
   });
 
+  it("persiste el archivo en trozos y conserva el contenido completo", async () => {
+    const getInput = capturarInput();
+    const promise = files.pickAndEnqueue();
+    const input = getInput();
+    // 5 MiB > CHUNK_SIZE (4 MiB): debe quedar en dos trozos.
+    const bytes = new Uint8Array(5 * 1024 * 1024);
+    bytes[0] = 7;
+    bytes[bytes.length - 1] = 9;
+    const big = new File([bytes], "video.mp4", { type: "video/mp4", lastModified: 1_111 });
+    elegirArchivos(input, [big]);
+    await promise;
+
+    const id = db.getPendingItems()[0].asset_id;
+    const store = await import("./queue-store");
+    const row = await store.loadFile("u1", id);
+    expect(row?.chunkCount).toBe(2);
+    expect(row?.data).toHaveLength(2);
+    expect(row?.data.reduce((n, c) => n + c.byteLength, 0)).toBe(big.size);
+    expect(row?.data[0].byteLength).toBe(store.CHUNK_SIZE);
+  });
+
+  it("pide almacenamiento persistente al encolar", async () => {
+    const persist = vi.fn().mockResolvedValue(true);
+    Object.defineProperty(navigator, "storage", {
+      value: { persist },
+      configurable: true,
+    });
+    try {
+      await files.enqueueFiles([new File(["x"], "a.jpg", { type: "image/jpeg" })]);
+      expect(persist).toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(navigator, "storage");
+    }
+  });
+
   it("resuelve {added:0, failed:0, skipped:0} cuando el usuario cancela el selector", async () => {
     const getInput = capturarInput();
     const promise = files.pickAndEnqueue();
@@ -129,5 +164,7 @@ describe("pickAndEnqueue", () => {
     expect(items).toHaveLength(1);
     expect(items[0].filename).toBe("photo.jpg");
     expect(items[0].media_type).toBe("photo");
+    const { toWallClockUtc } = await import("../lib/wall-clock");
+    expect(items[0].created_at).toBe(toWallClockUtc(1_234));
   });
 });

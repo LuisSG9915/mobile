@@ -6,9 +6,13 @@ import type { QueueItem } from "../queue/types";
  * - items:    keyPath ["userId","assetId"], índice byUser(userId).
  *             QueueItem + next_retry_at + userId (metadatos de la cola).
  * - files:    keyPath ["userId","assetId"], índice byUser(userId).
- *             { userId, assetId, data: ArrayBuffer, name, type, lastModified }.
- *             Se guarda ArrayBuffer (no File/Blob): es cloneable en todos los
- *             navegadores y compatible con fake-indexeddb en tests.
+ *             { userId, assetId, name, type, lastModified, size, chunkSize,
+ *             chunkCount } (solo metadatos).
+ * - chunks:   keyPath ["userId","assetId","index"], índices byAsset y byUser.
+ *             { userId, assetId, index, data: ArrayBuffer }.
+ *             El archivo se guarda en trozos de CHUNK_SIZE: elegir un vídeo
+ *             grande ya no duplica el archivo entero en RAM ni en un único
+ *             registro de IndexedDB.
  * - accounts: keyPath userId. { userId, epoch }. El epoch invalida escrituras
  *             tardías: cada escritura re-lee la cuenta dentro de la MISMA
  *             transacción y aborta si el epoch ya no es el del contexto activo.
@@ -22,24 +26,31 @@ export type QueueRow = QueueItem & {
   next_retry_at: number;
 };
 
-export type FileRow = {
+export type FileMetaRow = {
   userId: string;
   assetId: string;
-  data: ArrayBuffer;
   name: string;
   type: string;
   lastModified: number;
+  size: number;
+  chunkSize: number;
+  chunkCount: number;
 };
 
-/** Payload del archivo tal como lo pasa el caller (las claves las pone el store). */
-export type FilePayload = Pick<FileRow, "data" | "name" | "type" | "lastModified">;
+/** Archivo reconstruido: metadatos + trozos en orden. */
+export type FileRow = FileMetaRow & { data: ArrayBuffer[] };
+
+type ChunkRow = { userId: string; assetId: string; index: number; data: ArrayBuffer };
 
 type AccountRow = { userId: string; epoch: number };
 
 export type QueueContext = { userId: string; epoch: number };
 
 const DB_NAME = "photos.queue";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
+
+/** Tamaño de trozo al persistir archivos: pico de RAM al elegir, no el archivo entero. */
+export const CHUNK_SIZE = 4 * 1024 * 1024;
 
 const CONTEXT_ERROR = "El contexto de la cola ya no es válido.";
 
@@ -81,6 +92,53 @@ function txDone(tx: IDBTransaction): Promise<void> {
   });
 }
 
+/**
+ * Pide almacenamiento persistente para que el navegador no desaloje la cola
+ * pendiente bajo presión de cuota. Es idempotente; Safari puede rechazarlo si
+ * no hay gesto del usuario y eso no es un error.
+ */
+export function requestPersistentStorage(): void {
+  try {
+    const p = navigator.storage?.persist?.();
+    if (p) void p.catch(() => {});
+  } catch {}
+}
+
+/**
+ * v2 guardaba el archivo entero en `files.data` (ArrayBuffer). Al subir a v3 se
+ * parte en trozos dentro de la misma transacción de upgrade, para que la cola
+ * pendiente sobreviva sin perder archivos.
+ */
+function migrateWholeFiles(tx: IDBTransaction | null): void {
+  if (!tx) return;
+  const cursorReq = tx.objectStore("files").openCursor();
+  cursorReq.onsuccess = () => {
+    const cursor = cursorReq.result;
+    if (!cursor) return;
+    const row = cursor.value as FileMetaRow & { data?: ArrayBuffer };
+    if (row.data instanceof ArrayBuffer) {
+      const { data, ...meta } = row;
+      const chunkCount = data.byteLength === 0 ? 0 : Math.ceil(data.byteLength / CHUNK_SIZE);
+      const chunks = tx.objectStore("chunks");
+      for (let i = 0; i < chunkCount; i++) {
+        chunks.put({
+          userId: row.userId,
+          assetId: row.assetId,
+          index: i,
+          data: data.slice(i * CHUNK_SIZE, Math.min((i + 1) * CHUNK_SIZE, data.byteLength)),
+        });
+      }
+      cursor.update({
+        ...meta,
+        size: data.byteLength,
+        chunkSize: CHUNK_SIZE,
+        chunkCount,
+      });
+    }
+    cursor.continue();
+  };
+}
+
 export function openQueueDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   const p = new Promise<IDBDatabase>((resolve, reject) => {
@@ -101,6 +159,14 @@ export function openQueueDb(): Promise<IDBDatabase> {
         const files = db.createObjectStore("files", { keyPath: ["userId", "assetId"] });
         files.createIndex("byUser", "userId");
       }
+      if (!db.objectStoreNames.contains("chunks")) {
+        const chunks = db.createObjectStore("chunks", {
+          keyPath: ["userId", "assetId", "index"],
+        });
+        chunks.createIndex("byAsset", ["userId", "assetId"]);
+        chunks.createIndex("byUser", "userId");
+        migrateWholeFiles(request.transaction);
+      }
       if (!db.objectStoreNames.contains("accounts")) {
         db.createObjectStore("accounts", { keyPath: "userId" });
       }
@@ -113,6 +179,7 @@ export function openQueueDb(): Promise<IDBDatabase> {
         db.close();
         if (dbPromise === p) dbPromise = null;
       };
+      requestPersistentStorage();
       resolve(db);
     };
     request.onerror = () => reject(mapError(request.error));
@@ -205,31 +272,72 @@ export async function loadItems(userId: string): Promise<QueueRow[]> {
 }
 
 /**
- * Inserta la fila de cola y (si viene) el archivo en UNA transacción
- * items+files+accounts. Valida el epoch del contexto activo: si el archivo
- * falla (cuota, etc.) tampoco queda fila encolada.
+ * Inserta la fila de cola y, si hay archivo, sus trozos. Los trozos se escriben
+ * de uno en uno (pico de RAM = CHUNK_SIZE) y la fila se crea al final: la cola
+ * nunca ve un item con el archivo incompleto. Si algo falla se limpian los
+ * trozos ya escritos.
  */
-export async function saveItemWithFile(row: QueueRow, file: FilePayload | null): Promise<void> {
-  await inWriteTx(["items", "files", "accounts"], async (tx) => {
-    const ctx = requireContext(row.userId);
-    await checkAccountEpoch(tx, ctx);
-    try {
+export async function saveItemWithFile(row: QueueRow, file: File | null): Promise<void> {
+  if (!file) {
+    await inWriteTx(["items", "accounts"], async (tx) => {
+      const ctx = requireContext(row.userId);
+      await checkAccountEpoch(tx, ctx);
       tx.objectStore("items").put(row);
-      if (file) {
-        tx.objectStore("files").put({
-          ...file,
+    });
+    return;
+  }
+
+  const chunkCount = file.size === 0 ? 0 : Math.ceil(file.size / CHUNK_SIZE);
+  const meta: FileMetaRow = {
+    userId: row.userId,
+    assetId: row.asset_id,
+    name: file.name,
+    type: file.type,
+    lastModified: file.lastModified,
+    size: file.size,
+    chunkSize: CHUNK_SIZE,
+    chunkCount,
+  };
+
+  try {
+    for (let i = 0; i < chunkCount; i++) {
+      const data = await file.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE).arrayBuffer();
+      await inWriteTx(["chunks", "accounts"], async (tx) => {
+        const ctx = requireContext(row.userId);
+        await checkAccountEpoch(tx, ctx);
+        tx.objectStore("chunks").put({
           userId: row.userId,
           assetId: row.asset_id,
+          index: i,
+          data,
         });
-      }
-    } catch (e) {
-      // put() puede lanzar en sincrónico (p. ej. quota): abortar la tx.
-      try {
-        tx.abort();
-      } catch {}
-      throw mapError(e);
+      });
     }
-  });
+    await inWriteTx(["items", "files", "accounts"], async (tx) => {
+      const ctx = requireContext(row.userId);
+      await checkAccountEpoch(tx, ctx);
+      tx.objectStore("files").put(meta);
+      tx.objectStore("items").put(row);
+    });
+  } catch (e) {
+    // Best effort: no dejar trozos huérfanos si falló la cuota o el epoch.
+    await deleteFile(row.userId, row.asset_id).catch(() => {});
+    throw mapError(e);
+  }
+}
+
+/** Borra metadatos y todos los trozos del archivo dentro de una transacción. */
+async function deleteAssetFileTx(
+  tx: IDBTransaction,
+  userId: string,
+  assetId: string,
+): Promise<void> {
+  tx.objectStore("files").delete([userId, assetId]);
+  const keys = await req<IDBValidKey[]>(
+    tx.objectStore("chunks").index("byAsset").getAllKeys([userId, assetId]),
+  );
+  const chunks = tx.objectStore("chunks");
+  for (const key of keys) chunks.delete(key);
 }
 
 /**
@@ -244,13 +352,13 @@ export async function updateItem(
   mutator: (row: QueueRow) => QueueRow | null,
   opts: { deleteFile?: boolean } = {},
 ): Promise<QueueRow | null> {
-  const stores = opts.deleteFile ? ["items", "files", "accounts"] : ["items", "accounts"];
+  const stores = opts.deleteFile ? ["items", "files", "chunks", "accounts"] : ["items", "accounts"];
   return inWriteTx(stores, async (tx) => {
     const ctx = requireContext(userId);
     await checkAccountEpoch(tx, ctx);
     const itemsStore = tx.objectStore("items");
     const row = await req<QueueRow | undefined>(itemsStore.get([userId, assetId]));
-    if (opts.deleteFile) tx.objectStore("files").delete([userId, assetId]);
+    if (opts.deleteFile) await deleteAssetFileTx(tx, userId, assetId);
     if (!row) return null;
     const next = mutator(row);
     if (!next) return row;
@@ -281,33 +389,60 @@ export async function updateUserItems(
   });
 }
 
-/** Devuelve el registro del archivo (bytes + metadatos) o undefined. */
+/** Devuelve metadatos + trozos del archivo, o undefined si no existe. */
 export async function loadFile(userId: string, assetId: string): Promise<FileRow | undefined> {
   const db = await openQueueDb();
-  const tx = db.transaction("files", "readonly");
-  return req<FileRow | undefined>(tx.objectStore("files").get([userId, assetId]));
+  const tx = db.transaction(["files", "chunks"], "readonly");
+  const meta = await req<(FileMetaRow & { data?: ArrayBuffer | Blob }) | undefined>(
+    tx.objectStore("files").get([userId, assetId]),
+  );
+  if (!meta) return undefined;
+  if (meta.data instanceof ArrayBuffer) {
+    // Resto de v2 que no pasó por el upgrade: se normaliza a un trozo.
+    return {
+      ...meta,
+      size: meta.data.byteLength,
+      chunkSize: CHUNK_SIZE,
+      chunkCount: 1,
+      data: [meta.data],
+    };
+  }
+  if (meta.data && typeof (meta.data as Blob).arrayBuffer === "function") {
+    const buffer = await (meta.data as Blob).arrayBuffer();
+    return {
+      ...meta,
+      size: buffer.byteLength,
+      chunkSize: CHUNK_SIZE,
+      chunkCount: 1,
+      data: [buffer],
+    };
+  }
+  const rows = await req<ChunkRow[]>(
+    tx.objectStore("chunks").index("byAsset").getAll([userId, assetId]),
+  );
+  rows.sort((a, b) => a.index - b.index);
+  return { ...meta, data: rows.map((r) => r.data) };
 }
 
-/** Borra el blob de un asset (valida epoch como toda escritura). */
+/** Borra el archivo de un asset (valida epoch como toda escritura). */
 export async function deleteFile(userId: string, assetId: string): Promise<void> {
-  await inWriteTx(["files", "accounts"], async (tx) => {
+  await inWriteTx(["files", "chunks", "accounts"], async (tx) => {
     const ctx = requireContext(userId);
     await checkAccountEpoch(tx, ctx);
-    tx.objectStore("files").delete([userId, assetId]);
+    await deleteAssetFileTx(tx, userId, assetId);
   });
 }
 
-/** Borra múltiples items y sus archivos asociados en UNA transacción (items+files+accounts). */
+/** Borra múltiples items y sus archivos asociados en UNA transacción. */
 export async function deleteItems(userId: string, assetIds: string[]): Promise<void> {
   if (!assetIds.length) return;
-  await inWriteTx(["items", "files", "accounts"], async (tx) => {
+  await inWriteTx(["items", "files", "chunks", "accounts"], async (tx) => {
     const ctx = requireContext(userId);
     await checkAccountEpoch(tx, ctx);
     const itemsStore = tx.objectStore("items");
-    const filesStore = tx.objectStore("files");
     for (const assetId of assetIds) {
       itemsStore.delete([userId, assetId]);
-      filesStore.delete([userId, assetId]);
+      await deleteAssetFileTx(tx, userId, assetId);
     }
   });
 }
@@ -318,16 +453,19 @@ export async function deleteItems(userId: string, assetIds: string[]): Promise<v
  */
 export async function wipeUserQueue(userId: string): Promise<void> {
   const db = await openQueueDb();
-  const tx = db.transaction(["items", "files", "accounts"], "readwrite");
+  const tx = db.transaction(["items", "files", "chunks", "accounts"], "readwrite");
   const done = txDone(tx);
   done.catch(() => {});
   try {
     const itemsStore = tx.objectStore("items");
     const filesStore = tx.objectStore("files");
+    const chunksStore = tx.objectStore("chunks");
     const itemKeys = await req<IDBValidKey[]>(itemsStore.index("byUser").getAllKeys(userId));
     for (const key of itemKeys) itemsStore.delete(key);
     const fileKeys = await req<IDBValidKey[]>(filesStore.index("byUser").getAllKeys(userId));
     for (const key of fileKeys) filesStore.delete(key);
+    const chunkKeys = await req<IDBValidKey[]>(chunksStore.index("byUser").getAllKeys(userId));
+    for (const key of chunkKeys) chunksStore.delete(key);
     tx.objectStore("accounts").delete(userId);
     await done;
   } catch (e) {

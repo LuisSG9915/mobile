@@ -93,7 +93,8 @@ describe("enqueueAsset", () => {
     expect(row?.name).toBe("foto.jpg");
     expect(row?.type).toBe("image/jpeg");
     expect(row?.lastModified).toBe(123_456);
-    expect(new Uint8Array(row?.data ?? new ArrayBuffer(0))).toEqual(
+    expect(row?.chunkCount).toBe(1);
+    expect(new Uint8Array(row?.data[0] ?? new ArrayBuffer(0))).toEqual(
       new Uint8Array(await file.arrayBuffer()),
     );
     expect(await store.loadItems("u1")).toHaveLength(1);

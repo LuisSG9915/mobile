@@ -343,17 +343,10 @@ export function enqueueAsset(asset: EnqueueInput, file?: File): Promise<void> {
       upload_lease: null,
       last_request_id: null,
     };
-    const payload = file
-      ? {
-          data: await file.arrayBuffer(),
-          name: file.name,
-          type: file.type,
-          lastModified: file.lastModified,
-        }
-      : null;
-    // Fila + archivo en UNA transacción: si el archivo no cabe (cuota) no
-    // queda una fila huérfana encolada.
-    await store.saveItemWithFile(row, payload);
+    // El store parte el archivo en trozos de CHUNK_SIZE: elegir un vídeo grande
+    // no duplica el archivo entero en RAM. La fila solo se crea si todos los
+    // trozos se persistieron.
+    await store.saveItemWithFile(row, file ?? null);
     applyRow(row);
   });
 }
