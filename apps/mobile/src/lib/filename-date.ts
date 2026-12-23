@@ -8,6 +8,8 @@
  * Devuelve hora de pared como epoch-UTC (convención de takenAt, ver wall-clock.ts); null si no hay
  * una fecha válida (2000 ≤ año, no futura). Sin hora usa las 12:00 para no cruzar de día.
  */
+import { toWallClockUtc } from "./wall-clock";
+
 const DATE_RE =
   /(?:^|\D)(20\d{2})[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\d|3[01])(?:[-_ T]?(\d{2})[-_.]?(\d{2})[-_.]?(\d{2})\d*)?(?!\d)/;
 
@@ -32,4 +34,39 @@ export function dateFromFilename(
   if (new Date(ts).getUTCDate() !== +d) return null;
   if (ts > nowMs + 24 * 3600_000) return null;
   return ts;
+}
+
+export type AssetDateFields = {
+  id?: string | null;
+  filename?: string | null;
+  creationTime?: number | null;
+  modificationTime?: number | null;
+};
+
+/**
+ * Fecha de captura de un asset local con la misma convención que `takenAt`.
+ * El nombre del archivo manda sobre MediaStore: al copiar/restaurar/importar,
+ * MediaStore suele fechar el archivo con la fecha de copia (hoy/diciembre) y
+ * eso mandaba fotos de octubre a "Hoy". Si el nombre no trae fecha, se usa
+ * creationTime/modificationTime (normalizando s/ms a hora de pared) o un
+ * fallback estable derivado del id.
+ */
+export function resolveAssetCaptureTime(asset: AssetDateFields, nowMs = Date.now()): number {
+  const fromName = dateFromFilename(asset.filename, nowMs);
+  if (fromName !== null) return fromName;
+  const rawTime =
+    (asset.creationTime ?? 0) > 0
+      ? (asset.creationTime as number)
+      : (asset.modificationTime ?? 0) > 0
+        ? (asset.modificationTime as number)
+        : 0;
+  if (rawTime > 0) {
+    return toWallClockUtc(rawTime < 1e12 ? rawTime * 1000 : rawTime);
+  }
+  let hash = 0;
+  const id = asset.id ?? "";
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return 1577836800000 + (hash % 86400000);
 }

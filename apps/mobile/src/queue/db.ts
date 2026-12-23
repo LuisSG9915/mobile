@@ -263,13 +263,14 @@ export type EnqueueInput = {
   creationTime: number;
 };
 
-// Si el asset ya está encolado y aún sin subir, se actualiza su fecha: así un re-escaneo corrige
-// fechas calculadas con reglas anteriores (p. ej. mtime → hoy) sin tocar lo ya respaldado.
+// Un re-escaneo corrige fechas calculadas con reglas anteriores (p. ej. mtime/copia → hoy)
+// también en lo ya subido (`done`), sin tocar `duplicate` (los restaurados guardan el takenAt
+// del manifiesto).
 const INSERT_ASSET = `INSERT INTO queue
    (user_id, asset_id, uri, filename, media_type, created_at, state, updated_at)
    VALUES (?, ?, ?, ?, ?, ?, 'queued', ?)
    ON CONFLICT(user_id, asset_id) DO UPDATE SET created_at = excluded.created_at
-   WHERE queue.state IN ('queued', 'failed') AND queue.created_at != excluded.created_at`;
+   WHERE queue.state IN ('queued', 'failed', 'done') AND queue.created_at != excluded.created_at`;
 
 export async function enqueueAsset(
   asset: EnqueueInput,

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { mergeHybridGallery } from "./gallery";
+import type { QueueItem } from "../queue/types";
+import { type LocalAsset, mergeGallery, mergeHybridGallery } from "./gallery";
 
 describe("mergeHybridGallery zero-flicker", () => {
   it("conserva el mismo stableKey y displayThumbUri local cuando el item pasa a synced", () => {
@@ -39,5 +40,53 @@ describe("mergeHybridGallery zero-flicker", () => {
     expect(afterSync[0]!.displayThumbUri).toBe(localAsset.uri);
     expect(afterSync[0]!.syncState).toBe("synced");
     expect(afterSync[0]!.remoteId).toBe("remote-uuid-999");
+  });
+});
+
+const localAsset: LocalAsset = {
+  id: "local-1",
+  uri: "file:///IMG_20261031_163843.jpg",
+  mediaType: "photo",
+  creationTime: Date.UTC(2026, 9, 31, 16, 38, 43),
+  width: 3072,
+  height: 4096,
+};
+
+function queueItem(state: QueueItem["state"], createdAt: number): QueueItem {
+  return {
+    asset_id: localAsset.id,
+    uri: localAsset.uri,
+    filename: "IMG_20261031_163843.jpg",
+    media_type: "photo",
+    created_at: createdAt,
+    state,
+    sha256: null,
+    remote_id: null,
+    attempts: 0,
+    last_error: null,
+    bytes_total: 0,
+    bytes_sent: 0,
+    updated_at: createdAt,
+  };
+}
+
+describe("mergeGallery fechas", () => {
+  it("en done usa la fecha local corregida en vez de un created_at viejo de importación", () => {
+    const [photo] = mergeGallery({
+      localAssets: [localAsset],
+      queueItems: [queueItem("done", Date.UTC(2026, 11, 14, 16, 17))],
+      remoteItems: [],
+    });
+    expect(photo?.takenAt).toBe(localAsset.creationTime);
+  });
+
+  it("en duplicate (restaurado) conserva el takenAt del manifiesto sobre la fecha de copia local", () => {
+    const manifestTakenAt = Date.UTC(2026, 9, 10, 12, 0, 0);
+    const [photo] = mergeGallery({
+      localAssets: [localAsset],
+      queueItems: [queueItem("duplicate", manifestTakenAt)],
+      remoteItems: [],
+    });
+    expect(photo?.takenAt).toBe(manifestTakenAt);
   });
 });

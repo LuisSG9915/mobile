@@ -1,7 +1,6 @@
 import * as MediaLibrary from "expo-media-library/legacy";
-import { dateFromFilename } from "./filename-date";
+import { resolveAssetCaptureTime } from "./filename-date";
 import type { LocalAsset } from "./gallery";
-import { toWallClockUtc } from "./wall-clock";
 
 export type DeviceAlbum = {
   id: string;
@@ -9,15 +8,6 @@ export type DeviceAlbum = {
   assetCount: number;
   coverUri?: string | null;
 };
-
-function stableTimestampFromId(id: string): number {
-  let hash = 0;
-  for (let i = 0; i < id.length; i++) {
-    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
-  }
-  // Fecha estable fija en el pasado (2020) para evitar que cambie en cada refresco
-  return 1577836800000 + (hash % 86400000);
-}
 
 /**
  * Obtiene la lista de álbumes locales del dispositivo con su miniatura de portada.
@@ -130,19 +120,7 @@ export async function listLocalAssets(
       if (options?.signal?.aborted) return;
 
       for (const a of page.assets) {
-        // creationTime llega en unidad variable (s o ms) y 0 sin EXIF.
-        // Usar modificationTime si creationTime falta; de lo contrario fallback estable (nunca Date.now()).
-        const rawTime =
-          a.creationTime > 0
-            ? a.creationTime
-            : (a.modificationTime ?? 0) > 0
-              ? a.modificationTime
-              : 0;
-        const creationTime =
-          (a.creationTime > 0 ? null : dateFromFilename(a.filename)) ??
-          (rawTime > 0
-            ? toWallClockUtc(rawTime < 1e12 ? rawTime * 1000 : rawTime)
-            : stableTimestampFromId(a.id));
+        const creationTime = resolveAssetCaptureTime(a);
         const isVideo = a.mediaType === MediaLibrary.MediaType.video;
         out.push({
           id: a.id,
@@ -200,17 +178,7 @@ export async function getLocalAssetById(assetId: string): Promise<LocalAsset | n
     if (!perm.granted) return null;
     const info = await MediaLibrary.getAssetInfoAsync(assetId);
     if (!info) return null;
-    const rawTime =
-      info.creationTime > 0
-        ? info.creationTime
-        : (info.modificationTime ?? 0) > 0
-          ? info.modificationTime
-          : 0;
-    const creationTime =
-      (info.creationTime > 0 ? null : dateFromFilename(info.filename)) ??
-      (rawTime > 0
-        ? toWallClockUtc(rawTime < 1e12 ? rawTime * 1000 : rawTime)
-        : stableTimestampFromId(info.id));
+    const creationTime = resolveAssetCaptureTime(info);
     const isVideo = info.mediaType === MediaLibrary.MediaType.video;
     return {
       id: info.id,
@@ -253,13 +221,7 @@ export async function listLocalAssetsPage(
   });
 
   const assets: LocalAsset[] = page.assets.map((a) => {
-    const rawTime =
-      a.creationTime > 0 ? a.creationTime : (a.modificationTime ?? 0) > 0 ? a.modificationTime : 0;
-    const creationTime =
-      (a.creationTime > 0 ? null : dateFromFilename(a.filename)) ??
-      (rawTime > 0
-        ? toWallClockUtc(rawTime < 1e12 ? rawTime * 1000 : rawTime)
-        : stableTimestampFromId(a.id));
+    const creationTime = resolveAssetCaptureTime(a);
     const isVideo = a.mediaType === MediaLibrary.MediaType.video;
     return {
       id: a.id,

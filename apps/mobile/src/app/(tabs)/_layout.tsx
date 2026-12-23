@@ -26,7 +26,7 @@ export default function TabsLayout() {
     if (repairRestoredLinks(sessionUserId) > 0) useQueueEvents.getState().emit();
     // Una sola vez: forzar un escaneo completo para recalcular las fechas de lo ya encolado
     // (reglas de fecha nuevas: hora de pared y fecha del nombre de archivo).
-    const flag = `dates_v2:${sessionUserId}`;
+    const flag = `dates_v3:${sessionUserId}`;
     if (kvGet(flag) !== "1") {
       setLastScanTs(0);
       kvSet(flag, "1");

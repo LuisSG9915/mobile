@@ -145,6 +145,23 @@ describe("mutadores async sobre SQLite", () => {
     expect(inserts[1][1]?.[0]).toBe("u1");
   });
 
+  it("enqueueAsset actualiza created_at también para ítems done (no duplicate)", async () => {
+    const db = await importNativeDb();
+    await db.initializeQueue("u1");
+    sqliteDb.runSync.mockClear();
+    await db.enqueueAsset({
+      id: "a",
+      uri: "content://a",
+      filename: "IMG_20261031_163843.jpg",
+      mediaType: "photo",
+      creationTime: 100,
+    });
+    const insert = sqliteDb.runSync.mock.calls.find((c) =>
+      String(c[0]).includes("INSERT INTO queue"),
+    );
+    expect(String(insert?.[0])).toContain("'queued', 'failed', 'done'");
+  });
+
   it("setState usa UPDATE con coalesce acotado al usuario activo", async () => {
     const db = await importNativeDb();
     await db.initializeQueue("u1");

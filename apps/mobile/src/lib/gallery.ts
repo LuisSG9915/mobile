@@ -204,14 +204,18 @@ export function mergeGallery({ localAssets, queueItems, remoteItems }: MergeInpu
     if (remote) claimedRemote.add(remote.id);
 
     const status = queueStateToSyncStatus(q.state);
+    const localTime = local?.creationTime && local.creationTime > 0 ? local.creationTime : null;
+    const storedTime = q.created_at > 0 ? q.created_at : null;
+    // `duplicate` puede ser un archivo restaurado: su created_at es el takenAt
+    // del manifiesto y manda sobre la fecha de copia de MediaStore. En el resto
+    // (incluidos `done` antiguos con fecha de importación), la fecha local
+    // corregida manda sobre la fila de la cola.
+    const fallbackTime =
+      q.state === "duplicate"
+        ? (storedTime ?? localTime ?? 1577836800000)
+        : (localTime ?? storedTime ?? 1577836800000);
     const base = {
-      takenAt:
-        remote?.takenAt ??
-        (q.created_at > 0
-          ? q.created_at
-          : local?.creationTime && local.creationTime > 0
-            ? local.creationTime
-            : 1577836800000),
+      takenAt: remote?.takenAt ?? fallbackTime,
       mediaType: remote?.mediaType ?? q.media_type,
       width: remote?.width ?? local?.width ?? 1,
       height: remote?.height ?? local?.height ?? 1,
