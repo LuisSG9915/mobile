@@ -52,6 +52,10 @@ describe("GET /v1/media/manifest", () => {
       ext: "jpg",
       mediaType: "photo",
       takenAt: Date.UTC(2026, 0, 5),
+      mimeType: "image/jpeg",
+      isFavorite: false,
+      caption: null,
+      albums: [],
     });
     expect(JSON.stringify(body)).not.toContain("http");
   });
@@ -110,5 +114,59 @@ describe("GET /v1/media/manifest", () => {
   it("rechaza un cursor inválido", async () => {
     const { cookie } = await createUser();
     expect((await get(cookie, "?cursor=%%%")).status).toBe(400);
+  });
+
+  it("incluye favorito, descripción y álbumes ordenados por added_at y título sin filtrar álbumes ajenos", async () => {
+    const a = await createUser();
+    const b = await createUser();
+    const db = getDb(env.DB);
+    const now = Date.now();
+
+    const withMeta = await seed(a.userId, "meta", Date.UTC(2026, 3, 2), {
+      mimeType: "image/heic",
+      ext: "heic",
+      isFavorite: true,
+      caption: "Atardecer en la playa",
+    });
+    const withoutAlbum = await seed(a.userId, "plain", Date.UTC(2026, 3, 1));
+
+    const albLate = crypto.randomUUID();
+    const albEarlyB = crypto.randomUUID();
+    const albEarlyA = crypto.randomUUID();
+    const albForeign = crypto.randomUUID();
+
+    await db.insert(album).values([
+      { id: albLate, userId: a.userId, title: "Viaje", createdAt: now, updatedAt: now },
+      { id: albEarlyB, userId: a.userId, title: "Playa", createdAt: now, updatedAt: now },
+      { id: albEarlyA, userId: a.userId, title: "Familia", createdAt: now, updatedAt: now },
+      { id: albForeign, userId: b.userId, title: "Ajeno", createdAt: now, updatedAt: now },
+    ]);
+
+    await db.insert(albumMedia).values([
+      { albumId: albLate, mediaId: withMeta, addedAt: 2000 },
+      { albumId: albEarlyB, mediaId: withMeta, addedAt: 1000 },
+      { albumId: albEarlyA, mediaId: withMeta, addedAt: 1000 },
+      { albumId: albForeign, mediaId: withMeta, addedAt: 500 },
+    ]);
+
+    const body = await j(await get(a.cookie));
+    expect(body.items).toHaveLength(2);
+
+    const first = body.items.find((i: { id: string }) => i.id === withMeta);
+    expect(first).toMatchObject({
+      id: withMeta,
+      mimeType: "image/heic",
+      isFavorite: true,
+      caption: "Atardecer en la playa",
+      albums: ["Familia", "Playa", "Viaje"],
+    });
+
+    const second = body.items.find((i: { id: string }) => i.id === withoutAlbum);
+    expect(second).toMatchObject({
+      id: withoutAlbum,
+      isFavorite: false,
+      caption: null,
+      albums: [],
+    });
   });
 });

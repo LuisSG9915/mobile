@@ -476,6 +476,14 @@ export const t = {
     nothingToDo: "No hay nada que restaurar: todo ya está en este teléfono.",
     webHint: "En el navegador descarga tus archivos desde la galería (se empaquetan en un ZIP).",
     error: "No se pudo preparar la restauración.",
+    verifyAction: "Verificar restauración",
+    verifying: (checked: number, total: number) => `Verificando… ${checked} de ${total}`,
+    verifySummary: (ok: number, fail: number, warn: number) =>
+      `${ok} verificadas · ${fail} con problemas · ${warn} avisos`,
+    verifyShare: "Compartir informe",
+    verifyShareTitle: "Informe de verificación de restauración",
+    verifyError: "No se pudo completar la verificación.",
+    verifyMoreProblems: (n: number) => `Y ${n} más en el informe JSON.`,
   },
   integrity: {
     title: "Verificar mi biblioteca",

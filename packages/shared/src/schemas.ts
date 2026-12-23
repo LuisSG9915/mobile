@@ -791,6 +791,11 @@ export const mediaManifestItemSchema = z.object({
   ext: z.string(),
   mediaType: z.enum(["photo", "video"]),
   takenAt: z.number(),
+  mimeType: z.string().nullable().default(null),
+  isFavorite: z.boolean().default(false),
+  caption: z.string().nullable().default(null),
+  /** Títulos de álbumes a los que pertenece, ordenados por fecha de adición y título ([0] = principal). */
+  albums: z.array(z.string()).default([]),
 });
 
 export const mediaManifestResponseSchema = z.object({

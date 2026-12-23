@@ -16,6 +16,11 @@ function memStore(): RestoreStore & { items: Map<string, RestoreItem> } {
           ext: m.ext,
           mediaType: m.mediaType,
           takenAt: m.takenAt,
+          mimeType: m.mimeType ?? null,
+          isFavorite: Boolean(m.isFavorite),
+          caption: m.caption ?? null,
+          albumTitle: m.albums?.[0] ?? null,
+          localAssetId: null,
           state,
           attempts: 0,
           mismatches: 0,
@@ -53,6 +58,10 @@ const m = (id: string, sha = id): MediaManifestItem => ({
   ext: "jpg",
   mediaType: "photo",
   takenAt: 1,
+  mimeType: "image/jpeg",
+  isFavorite: false,
+  caption: null,
+  albums: [],
 });
 
 function deps(over: Partial<RestoreDeps> = {}): RestoreDeps {
@@ -60,7 +69,7 @@ function deps(over: Partial<RestoreDeps> = {}): RestoreDeps {
     getDownload: async (id) => ({ url: `https://x/${id}`, filename: `${id}.jpg` }),
     download: async (_u, name) => `file:///cache/${name}`,
     sha256: async (uri) => uri.match(/restore-(.+?)\./)?.[1] ?? "",
-    saveToLibrary: async () => {},
+    saveToLibrary: async () => ({ localAssetId: "asset-1" }),
     deleteFile: async () => {},
     freeBytes: async () => 10 ** 12,
     networkOk: async () => true,
@@ -71,8 +80,15 @@ function deps(over: Partial<RestoreDeps> = {}): RestoreDeps {
 describe("runRestore", () => {
   it("descarga, verifica y guarda; borra el temporal", async () => {
     const store = memStore();
-    store.enqueue([m("aaaaaaaaaaaaaaaa1")]);
-    const save = vi.fn(async (_uri: string, _item: unknown) => {});
+    store.enqueue([
+      {
+        ...m("aaaaaaaaaaaaaaaa1"),
+        isFavorite: true,
+        caption: "Recuerdo",
+        albums: ["Vacaciones", "Otros"],
+      },
+    ]);
+    const save = vi.fn(async (_uri: string, _item: unknown) => ({ localAssetId: "42" }));
     const del = vi.fn(async () => {});
     const out = await runRestore(
       store,
@@ -80,6 +96,7 @@ describe("runRestore", () => {
     );
     expect(out).toBe("done");
     expect(store.counts().done).toBe(1);
+    expect(store.items.get("aaaaaaaaaaaaaaaa1")?.localAssetId).toBe("42");
     expect(save).toHaveBeenCalledTimes(1);
     expect(del).toHaveBeenCalledTimes(1);
     expect(save.mock.calls[0][1]).toEqual({
@@ -87,13 +104,18 @@ describe("runRestore", () => {
       takenAt: 1,
       sha256: "aaaaaaaaaaaaaaaa1",
       remoteId: "aaaaaaaaaaaaaaaa1",
+      ext: "jpg",
+      mimeType: "image/jpeg",
+      isFavorite: true,
+      caption: "Recuerdo",
+      albumTitle: "Vacaciones",
     });
   });
 
   it("hash distinto: un reintento y luego corrupt, sin guardar", async () => {
     const store = memStore();
     store.enqueue([m("s1")]);
-    const save = vi.fn(async () => {});
+    const save = vi.fn(async () => ({ localAssetId: "1" }));
     const out = await runRestore(store, deps({ saveToLibrary: save, sha256: async () => "otro" }));
     expect(out).toBe("done");
     expect(store.counts().corrupt).toBe(1);

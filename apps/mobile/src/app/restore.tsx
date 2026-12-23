@@ -1,5 +1,6 @@
 import type { MediaManifestItem } from "@photos/shared";
 import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -13,6 +14,7 @@ import { createRestoreDeps } from "../restore/deps";
 import { planRestore, totalBytes } from "../restore/plan";
 import { type RestoreOutcome, runRestore } from "../restore/processor";
 import { createRestoreStore, localKnownShas } from "../restore/store";
+import { type RestoreVerifyRunResult, runRestoreVerification } from "../restore/verify-run";
 import { Button, Card } from "../ui";
 
 type Phase = "idle" | "preparing" | "ready" | "running" | "paused" | "finished";
@@ -39,6 +41,9 @@ export default function RestoreScreen() {
   const [counts, setCounts] = useState(store?.counts() ?? null);
   const [pause, setPause] = useState<RestoreOutcome | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState<{ checked: number; total: number } | null>(null);
+  const [verifyResult, setVerifyResult] = useState<RestoreVerifyRunResult | null>(null);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
   const stopRef = useRef(false);
   const wifiRef = useRef(wifiOnly);
   wifiRef.current = wifiOnly;
@@ -119,6 +124,39 @@ export default function RestoreScreen() {
     store?.retryFailed();
     void start();
   }, [store, start]);
+
+  const runVerify = useCallback(async () => {
+    if (!userId) return;
+    setVerifyError(null);
+    setVerifyResult(null);
+    setVerifying({ checked: 0, total: counts?.done ?? 0 });
+    try {
+      const res = await runRestoreVerification(userId, (checked, total) => {
+        setVerifying({ checked, total });
+      });
+      setVerifyResult(res);
+    } catch (e) {
+      setVerifyError(toUserMessage(e, t.restore.verifyError));
+    } finally {
+      setVerifying(null);
+    }
+  }, [userId, counts?.done]);
+
+  const shareVerifyReport = useCallback(async () => {
+    if (!verifyResult) return;
+    if (await Sharing.isAvailableAsync()) {
+      await Sharing.shareAsync(verifyResult.fileUri, {
+        mimeType: "application/json",
+        dialogTitle: t.restore.verifyShareTitle,
+        UTI: "public.json",
+      });
+    }
+  }, [verifyResult]);
+
+  const problemItems = useMemo(
+    () => verifyResult?.report.items.filter((i) => i.status !== "ok") ?? [],
+    [verifyResult],
+  );
 
   const total = counts
     ? counts.queued +
@@ -254,6 +292,60 @@ export default function RestoreScreen() {
             ) : null}
             {phase === "finished" && counts && counts.failed + counts.corrupt > 0 ? (
               <Button label={t.restore.retry} onPress={resume} />
+            ) : null}
+          </Card>
+        ) : null}
+
+        {(counts?.done ?? 0) > 0 && phase !== "running" ? (
+          <Card className="gap-3">
+            <Button
+              variant="secondary"
+              label={t.restore.verifyAction}
+              loading={verifying !== null}
+              disabled={verifying !== null}
+              onPress={() => void runVerify()}
+            />
+            {verifying ? (
+              <View className="flex-row items-center gap-3">
+                <ActivityIndicator color="#4f46e5" />
+                <Text className="text-sm text-neutral-600 dark:text-neutral-300">
+                  {t.restore.verifying(verifying.checked, verifying.total)}
+                </Text>
+              </View>
+            ) : null}
+            {verifyError ? <Text className="text-sm text-red-600">{verifyError}</Text> : null}
+            {verifyResult ? (
+              <View className="gap-2">
+                <Text className="text-sm font-semibold text-neutral-900 dark:text-white">
+                  {t.restore.verifySummary(
+                    verifyResult.report.ok,
+                    verifyResult.report.fail,
+                    verifyResult.report.warn,
+                  )}
+                </Text>
+                {problemItems.slice(0, 10).map((item) => (
+                  <Text
+                    key={item.remoteId}
+                    className={
+                      item.status === "fail" ? "text-xs text-red-600" : "text-xs text-amber-600"
+                    }
+                  >
+                    {item.actual?.displayName ?? item.expected.sha256.slice(0, 12)}:{" "}
+                    {item.problems.join(" · ")}
+                  </Text>
+                ))}
+                {problemItems.length > 10 ? (
+                  <Text className="text-xs text-neutral-500">
+                    {t.restore.verifyMoreProblems(problemItems.length - 10)}
+                  </Text>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  label={t.restore.verifyShare}
+                  onPress={() => void shareVerifyReport()}
+                />
+              </View>
             ) : null}
           </Card>
         ) : null}

@@ -10,3 +10,13 @@
 export function toWallClockUtc(epochMs: number): number {
   return epochMs - new Date(epochMs).getTimezoneOffset() * 60_000;
 }
+
+/**
+ * Inversa de `toWallClockUtc`: convierte una hora de pared codificada como UTC
+ * en epoch real local. Recalcula una vez con el epoch resultante para cubrir
+ * cambios de horario de verano (DST).
+ */
+export function fromWallClockUtc(wallMs: number): number {
+  const first = wallMs + new Date(wallMs).getTimezoneOffset() * 60_000;
+  return wallMs + new Date(first).getTimezoneOffset() * 60_000;
+}

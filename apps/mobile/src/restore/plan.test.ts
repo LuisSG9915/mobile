@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  albumRelativePath,
   bytesNeededFor,
   DISK_MARGIN_BYTES,
   hasRoomFor,
+  mimeForExt,
   planRestore,
   restoreFilename,
   stateAfterError,
@@ -17,6 +19,10 @@ const item = (id: string, sha: string, size = 100) => ({
   ext: "jpg",
   mediaType: "photo" as const,
   takenAt: 1,
+  mimeType: "image/jpeg",
+  isFavorite: false,
+  caption: null,
+  albums: [] as string[],
 });
 
 describe("planRestore", () => {
@@ -63,5 +69,33 @@ describe("restoreFilename", () => {
     expect(restoreFilename({ sha256: "abcdef0123456789ffff", ext: "" })).toBe(
       "restore-abcdef0123456789.bin",
     );
+  });
+});
+
+describe("albumRelativePath", () => {
+  it("usa DCIM/Restaurado/ cuando no hay álbum", () => {
+    expect(albumRelativePath(null)).toBe("DCIM/Restaurado/");
+  });
+
+  it("sanea caracteres inválidos, colapsa espacios y recorta puntos extremos", () => {
+    expect(albumRelativePath("  ..Viaje: 2026 / Playa?  ..")).toBe(
+      "Pictures/Viaje_ 2026 _ Playa_/",
+    );
+  });
+
+  it("limita a 80 caracteres y cae en Álbum si queda vacío", () => {
+    const long = "a".repeat(120);
+    expect(albumRelativePath(long)).toBe(`Pictures/${"a".repeat(80)}/`);
+    expect(albumRelativePath("...   ...")).toBe("Pictures/Álbum/");
+  });
+});
+
+describe("mimeForExt", () => {
+  it("resuelve extensiones conocidas y devuelve null en desconocidas", () => {
+    expect(mimeForExt("JPG")).toBe("image/jpeg");
+    expect(mimeForExt(".heic")).toBe("image/heic");
+    expect(mimeForExt("mp4")).toBe("video/mp4");
+    expect(mimeForExt("mov")).toBe("video/quicktime");
+    expect(mimeForExt("xyz")).toBeNull();
   });
 });

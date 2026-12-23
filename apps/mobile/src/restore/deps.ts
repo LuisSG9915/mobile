@@ -2,9 +2,11 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as MediaLibrary from "expo-media-library/legacy";
 import * as Network from "expo-network";
 import { api } from "../api/client";
+import { fromWallClockUtc } from "../lib/wall-clock";
 import { registerRestoredAsset } from "../queue/db";
 import { sha256File } from "../queue/hash";
-import { setAssetDateTaken } from "./native-date";
+import { saveRestoredMedia } from "./native-media";
+import { albumRelativePath, mimeForExt, restoreFilename } from "./plan";
 import type { RestoreDeps } from "./processor";
 
 /** Dependencias reales (Android/iOS). `wifiOnly` exige Wi-Fi o Ethernet. */
@@ -22,21 +24,52 @@ export function createRestoreDeps(opts: { wifiOnly: () => boolean }): RestoreDep
     },
     sha256: sha256File,
     async saveToLibrary(uri, item) {
-      const perm = await MediaLibrary.getPermissionsAsync();
-      if (!perm.granted && !(await MediaLibrary.requestPermissionsAsync()).granted) {
-        throw new Error("Permiso denegado para guardar en la galería");
+      const displayName = restoreFilename(item);
+      const nativeRow = await saveRestoredMedia(
+        uri,
+        displayName,
+        item.mimeType ?? mimeForExt(item.ext),
+        item.mediaType,
+        albumRelativePath(item.albumTitle),
+        fromWallClockUtc(item.takenAt),
+        item.isFavorite,
+        item.caption,
+      );
+
+      let assetId: string;
+      let assetUri: string;
+      let filename: string | null;
+
+      if (nativeRow) {
+        assetId = nativeRow.id;
+        assetUri = nativeRow.data
+          ? nativeRow.data.startsWith("file://")
+            ? nativeRow.data
+            : `file://${nativeRow.data}`
+          : nativeRow.contentUri;
+        filename = nativeRow.displayName ?? displayName;
+      } else {
+        const perm = await MediaLibrary.getPermissionsAsync();
+        if (!perm.granted && !(await MediaLibrary.requestPermissionsAsync()).granted) {
+          throw new Error("Permiso denegado para guardar en la galería");
+        }
+        const asset = await MediaLibrary.createAssetAsync(uri);
+        assetId = asset.id;
+        assetUri = asset.uri;
+        filename = asset.filename ?? null;
       }
-      const asset = await MediaLibrary.createAssetAsync(uri);
-      await setAssetDateTaken(asset.id, item.mediaType, item.takenAt);
+
       registerRestoredAsset({
-        assetId: asset.id,
-        uri: asset.uri,
-        filename: asset.filename ?? null,
+        assetId,
+        uri: assetUri,
+        filename,
         mediaType: item.mediaType,
         takenAt: item.takenAt,
         sha256: item.sha256,
         remoteId: item.remoteId,
       });
+
+      return { localAssetId: assetId };
     },
     deleteFile: (uri) => FileSystem.deleteAsync(uri, { idempotent: true }),
     freeBytes: () => FileSystem.getFreeDiskStorageAsync(),

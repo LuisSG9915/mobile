@@ -17,7 +17,9 @@ export interface RestoreStore {
   next(): RestoreItem | null;
   update(
     remoteId: string,
-    patch: Partial<Pick<RestoreItem, "state" | "attempts" | "mismatches" | "lastError">>,
+    patch: Partial<
+      Pick<RestoreItem, "state" | "attempts" | "mismatches" | "lastError" | "localAssetId">
+    >,
   ): void;
   counts(): RestoreCounts;
   /** Vuelve a `queued` los fallidos/corruptos y los que quedaron a medias. */
@@ -30,11 +32,22 @@ export interface RestoreDeps {
   /** Descarga al caché y devuelve el URI local. */
   download(url: string, localName: string): Promise<string>;
   sha256(uri: string): Promise<string>;
-  /** Guarda en la galería; `item` aporta la fecha original de captura. */
+  /** Guarda en la galería con metadatos originales y devuelve el id local en MediaStore. */
   saveToLibrary(
     uri: string,
-    item: Pick<RestoreItem, "mediaType" | "takenAt" | "sha256" | "remoteId">,
-  ): Promise<void>;
+    item: Pick<
+      RestoreItem,
+      | "mediaType"
+      | "takenAt"
+      | "sha256"
+      | "remoteId"
+      | "ext"
+      | "mimeType"
+      | "isFavorite"
+      | "caption"
+      | "albumTitle"
+    >,
+  ): Promise<{ localAssetId: string }>;
   deleteFile(uri: string): Promise<void>;
   freeBytes(): Promise<number>;
   networkOk(): Promise<boolean>;
@@ -74,13 +87,22 @@ export async function runRestore(
         });
         continue;
       }
-      await deps.saveToLibrary(tmp, {
+      const saved = await deps.saveToLibrary(tmp, {
         mediaType: item.mediaType,
         takenAt: item.takenAt,
         sha256: item.sha256,
         remoteId: item.remoteId,
+        ext: item.ext,
+        mimeType: item.mimeType,
+        isFavorite: item.isFavorite,
+        caption: item.caption,
+        albumTitle: item.albumTitle,
       });
-      store.update(item.remoteId, { state: "done", lastError: null });
+      store.update(item.remoteId, {
+        state: "done",
+        lastError: null,
+        localAssetId: saved.localAssetId,
+      });
     } catch (e) {
       const next = stateAfterError(item.attempts);
       store.update(item.remoteId, {

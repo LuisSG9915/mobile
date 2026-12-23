@@ -56,8 +56,12 @@ Recomendación: **F3 primero** (cierra P-07: hoy `verifyRemoteIntegrity` no toca
 9. `feat(mobile)` wizard `restore.tsx` + Card + textos en `es.ts`.
 10. Drill manual y entrada en `docs/testing/PLAN_PRUEBAS.md`.
 
-## Estado y límites conocidos (2026-11-24)
-- F3 desplegada y verificada en producción ("Todo en orden"). F2 probada en el LMR-L29: descarga, verificación de hash y guardado en `DCIM/` funcionan; pausa/reanuda también.
-- **Fecha de captura:** los archivos se guardan como `restore-<sha16>.<ext>`. Las fotos sin EXIF quedan con `datetaken` vacío y la galería puede mostrarlas con la fecha de hoy; los videos y fotos con EXIF conservan la suya.
-- `setDateTaken` (Kotlin, `upload-foreground`) existe pero `ContentResolver.update` devuelve 0 filas en Android 12 incluso para filas propias; **no tiene efecto**. Causa sin investigar. Alternativas: capturar la excepción y probar solo `DATE_TAKEN`, o fijar el mtime del archivo antes de `createAssetAsync` (ambas exigen recompilar el dev-client).
+## Estado y límites conocidos (2026-12-14)
+- F3 desplegada y verificada en producción ("Todo en orden"). F2 probada en el LMR-L29: descarga, verificación de hash y guardado funcionan; pausa/reanuda también.
+- **Reconstrucción en MediaStore (Android 10+):** `setDateTaken` fue reemplazado por `saveRestoredMedia` e `inspectMedia` en `UploadForegroundModule.kt`, que insertan directamente en MediaStore como filas propias con `IS_PENDING`, fijando `RELATIVE_PATH`, `DATE_TAKEN` (convertido de hora de pared a epoch real con `fromWallClockUtc`), `IS_FAVORITE` (API ≥ 30) y `DESCRIPTION` sin alterar los bytes del archivo.
+- **Álbumes:** en Android un álbum de la galería equivale a una carpeta (`RELATIVE_PATH`). Cada elemento se guarda una sola vez en su álbum principal (`Pictures/<título saneado>/`, elegido por `album_media.added_at` ascendente y luego por título) o en `DCIM/Restaurado/` si no pertenece a ningún álbum. Dentro de la app, todos los álbumes, favoritos y descripciones se muestran desde D1 mediante el enlace `remote_id`.
+- **Descripciones:** se escriben en la columna `DESCRIPTION` de MediaStore (nunca dentro del archivo para preservar el SHA-256). Como no todos los proveedores/galerías la conservan, la verificación la reporta como aviso (`warn`), no como fallo.
+- **iOS y Android < 10:** sin cambios; siguen usando el respaldo con `MediaLibrary.createAssetAsync` (sin carpeta de álbum ni fecha forzada).
+- **Coherencia de fechas en web/Takeout:** el importador de Takeout y las subidas web convierten `photoTakenTime`/`creationTime`/`lastModified` a hora de pared (`toWallClockUtc`). Los registros ya importados en D1 antes de este cambio no se migran automáticamente.
+- **Verificación en dispositivo y ensayo E2E:** la pantalla `restore.tsx` permite verificar SHA-256, fecha, carpeta, favorito y descripción y exportar un informe JSON (`restore-report-<ts>.json`). Procedimiento completo en [`docs/testing/RESTORE_E2E_DRILL.md`](../testing/RESTORE_E2E_DRILL.md).
 - Restauración solo en primer plano. Sin filtro por álbum en la pantalla (la API sí lo admite).

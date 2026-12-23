@@ -18,6 +18,11 @@ export type RestoreItem = {
   ext: string;
   mediaType: "photo" | "video";
   takenAt: number;
+  mimeType: string | null;
+  isFavorite: boolean;
+  caption: string | null;
+  albumTitle: string | null;
+  localAssetId: string | null;
   state: RestoreItemState;
   attempts: number;
   /** Veces que el hash descargado no coincidió con el esperado. */
@@ -86,4 +91,47 @@ export function stateAfterHashMismatch(mismatchesSoFar: number): {
 export function restoreFilename(item: Pick<RestoreItem, "sha256" | "ext">): string {
   const ext = item.ext.replace(/[^a-z0-9]/gi, "").toLowerCase() || "bin";
   return `restore-${item.sha256.slice(0, 16)}.${ext}`;
+}
+
+/**
+ * Sanea el título de un álbum para usarlo como nombre de carpeta en Android.
+ * Mantener en sync con `sanitizeAlbumFolder` en `scripts/restore-drill-compare.mjs`.
+ */
+export function sanitizeAlbumFolder(title: string): string {
+  const cleaned = title
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: eliminar caracteres de control en nombres de carpeta
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s]+|[.\s]+$/g, "")
+    .slice(0, 80)
+    .replace(/[.\s]+$/g, "");
+  return cleaned || "Álbum";
+}
+
+/** Ruta relativa de MediaStore (`RELATIVE_PATH`) donde se guarda el original restaurado. */
+export function albumRelativePath(title: string | null): string {
+  if (title == null) return "DCIM/Restaurado/";
+  return `Pictures/${sanitizeAlbumFolder(title)}/`;
+}
+
+const MIME_BY_EXT: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  heic: "image/heic",
+  heif: "image/heif",
+  webp: "image/webp",
+  gif: "image/gif",
+  dng: "image/x-adobe-dng",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  "3gp": "video/3gpp",
+  mkv: "video/x-matroska",
+  webm: "video/webm",
+};
+
+/** Tipo MIME de respaldo si el manifiesto no lo incluye (API anterior). */
+export function mimeForExt(ext: string): string | null {
+  const clean = ext.replace(/^\./, "").trim().toLowerCase();
+  return MIME_BY_EXT[clean] ?? null;
 }

@@ -51,6 +51,10 @@ Specs: `auth.spec.ts` (registro/login/logout y recarga con sesión), `upload.spe
 
 En un dispositivo físico el API debe escuchar en la LAN: `pnpm --filter @photos/api dev -- --port 8787 --ip 0.0.0.0` (el cliente nativo resuelve el host por `expoConfig.hostUri`).
 
+### Ensayo completo de restauración (Android)
+
+Para validar el ciclo completo Takeout → subir → teléfono limpio → restaurar → comparar SHA-256, fechas, álbumes, favoritos y descripciones, seguir [`docs/testing/RESTORE_E2E_DRILL.md`](./RESTORE_E2E_DRILL.md) y comparar el informe con `scripts/restore-drill-compare.mjs`.
+
 ## Hallazgos
 
 - Registro curado: `docs/testing/findings.json` (`status: abierto|en_progreso|resuelto`, severidad, propuesta, esfuerzo, `relatedTests`).
