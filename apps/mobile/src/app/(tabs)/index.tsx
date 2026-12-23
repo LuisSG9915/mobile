@@ -1141,6 +1141,12 @@ export default function GalleryScreen() {
               keyExtractor={listKeyExtractor}
               numColumns={columns}
               stickyHeaderIndices={sticky}
+              // FlashList v2 activa maintainVisibleContentPosition por defecto
+              // (ScrollAnchor en y=1e6 + native maintain) y en la galería, que
+              // pasa de 0 a miles de filas y reordena al escanear, provoca que
+              // la lista arranque desplazada a un mes viejo y/o sin celdas.
+              // La galería no es un chat: no necesita anclaje de contenido.
+              maintainVisibleContentPosition={{ disabled: true }}
               scrollEnabled={!dragSelecting}
               getItemType={listItemType}
               overrideItemLayout={overrideItemLayout}
