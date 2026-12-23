@@ -7,6 +7,8 @@ import {
   errorSchema,
   favoriteResponseSchema,
   mediaDetailSchema,
+  ocrBatchResponseSchema,
+  ocrResponseSchema,
   okSchema,
   presignBatchRequestSchema,
   presignBatchResponseSchema,
@@ -21,6 +23,7 @@ import { type AppEnv, defaultStorageQuotaBytes } from "../env";
 import { tagMediaItem } from "../lib/ai";
 import { aiDailyLimit, consumeAiQuota } from "../lib/ai-quota";
 import { decodeCursor, encodeCursor } from "../lib/cursor";
+import { ocrMediaItem } from "../lib/ocr";
 import { presignGet, presignGetBatch, presignGetDownload } from "../lib/s3";
 import { releaseStorageReservation, removeStorageUsage } from "../lib/storage-stats";
 
@@ -106,6 +109,42 @@ const autoTagBatchRoute = createRoute({
     200: {
       content: { "application/json": { schema: autoTagBatchResponseSchema } },
       description: "Lote procesado",
+    },
+    401: err("Sin sesión"),
+    429: err("Demasiadas solicitudes o cuota diaria de IA agotada"),
+  },
+});
+
+const ocrMediaRoute = createRoute({
+  method: "post",
+  path: "/media/{id}/ocr",
+  tags: ["media"],
+  summary: "Extraer texto visible (OCR) de una foto o captura",
+  description:
+    "Lee la vista previa desde R2 con Cloudflare Workers AI y guarda el texto extraído en D1/FTS5 para buscar recibos, vuelos, IBAN, etc.",
+  request: { params: idParam },
+  responses: {
+    200: {
+      content: { "application/json": { schema: ocrResponseSchema } },
+      description: "Texto OCR extraído",
+    },
+    401: err("Sin sesión"),
+    404: err("No encontrado"),
+    429: err("Demasiadas solicitudes o cuota diaria de IA agotada"),
+  },
+});
+
+const ocrBatchRoute = createRoute({
+  method: "post",
+  path: "/media/ocr-batch",
+  tags: ["media"],
+  summary: "Extraer texto (OCR) en lote para capturas y documentos pendientes",
+  description:
+    "Procesa hasta 10 capturas de pantalla o documentos listos aún sin escanear con OCR.",
+  responses: {
+    200: {
+      content: { "application/json": { schema: ocrBatchResponseSchema } },
+      description: "Lote OCR procesado",
     },
     401: err("Sin sesión"),
     429: err("Demasiadas solicitudes o cuota diaria de IA agotada"),
@@ -309,6 +348,8 @@ export const mediaApp = new OpenAPIHono<AppEnv>()
         locationName: row.locationName ?? null,
         caption: row.caption ?? null,
         tags: parseTags(row.tags),
+        ocrText: row.ocrText ?? null,
+        ocrProcessedAt: row.ocrProcessedAt ?? null,
         createdAt: row.createdAt,
         deletedAt: row.deletedAt,
         originalUrl,
@@ -331,7 +372,13 @@ export const mediaApp = new OpenAPIHono<AppEnv>()
       return c.json({ error: "not_found", message: "Elemento no encontrado." }, 404);
     }
 
-    const updates: Partial<{ caption: string | null; tags: string; updatedAt: number }> = {
+    const updates: Partial<{
+      caption: string | null;
+      tags: string;
+      ocrText: string | null;
+      ocrProcessedAt: number;
+      updatedAt: number;
+    }> = {
       updatedAt: Date.now(),
     };
     if (body.caption !== undefined) {
@@ -340,6 +387,10 @@ export const mediaApp = new OpenAPIHono<AppEnv>()
     if (body.tags !== undefined) {
       const cleanTags = Array.from(new Set(body.tags.map((t) => t.trim()).filter(Boolean)));
       updates.tags = JSON.stringify(cleanTags);
+    }
+    if (body.ocrText !== undefined) {
+      updates.ocrText = body.ocrText;
+      updates.ocrProcessedAt = Date.now();
     }
 
     await db.update(media).set(updates).where(eq(media.id, id));
@@ -388,6 +439,8 @@ export const mediaApp = new OpenAPIHono<AppEnv>()
         locationName: updatedRow.locationName ?? null,
         caption: updatedRow.caption ?? null,
         tags: parseTags(updatedRow.tags),
+        ocrText: updatedRow.ocrText ?? null,
+        ocrProcessedAt: updatedRow.ocrProcessedAt ?? null,
         createdAt: updatedRow.createdAt,
         deletedAt: updatedRow.deletedAt,
         originalUrl,
@@ -489,6 +542,109 @@ export const mediaApp = new OpenAPIHono<AppEnv>()
         })),
       );
       items.push(...results);
+    }
+    return c.json({ processed: items.length, items }, 200);
+  })
+  .openapi(ocrMediaRoute, async (c) => {
+    const user = c.get("user");
+    const { id } = c.req.valid("param");
+    const db = getDb(c.env.DB);
+    const row = await db
+      .select({ id: media.id, status: media.status, deletedAt: media.deletedAt })
+      .from(media)
+      .where(and(eq(media.id, id), eq(media.userId, user.id)))
+      .get();
+    if (row?.status !== "ready" || row.deletedAt != null) {
+      return c.json({ error: "not_found", message: "Elemento no encontrado." }, 404);
+    }
+    if (c.env.AI_LIMITER) {
+      const { success } = await c.env.AI_LIMITER.limit({ key: `ai:${user.id}` });
+      if (!success) {
+        return c.json(
+          {
+            error: "rate_limited",
+            message: "Demasiadas solicitudes de OCR. Espera un minuto.",
+          },
+          429,
+        );
+      }
+    }
+    const quota = await consumeAiQuota(db, user.id, 1, aiDailyLimit(c.env));
+    if (quota.granted === 0) {
+      return c.json(
+        {
+          code: "ai_quota_exceeded",
+          error: "ai_quota_exceeded",
+          message: `Alcanzaste el límite diario de IA (${quota.limit}). Se reinicia a medianoche UTC.`,
+        },
+        429,
+      );
+    }
+    const res = await ocrMediaItem(c.env, id, user.id);
+    if (!res) {
+      return c.json({ error: "not_found", message: "Elemento no encontrado." }, 404);
+    }
+    return c.json({ id, ...res }, 200);
+  })
+  .openapi(ocrBatchRoute, async (c) => {
+    const user = c.get("user");
+    const db = getDb(c.env.DB);
+    const rows = await db
+      .select({ id: media.id })
+      .from(media)
+      .where(
+        and(
+          eq(media.userId, user.id),
+          eq(media.status, "ready"),
+          eq(media.mediaType, "photo"),
+          isNull(media.deletedAt),
+          isNull(media.ocrProcessedAt),
+          or(eq(media.isScreenshot, true), eq(media.isDocument, true)),
+        ),
+      )
+      .orderBy(desc(media.takenAt))
+      .limit(10);
+
+    if (rows.length === 0) {
+      return c.json({ processed: 0, items: [] }, 200);
+    }
+    if (c.env.AI_LIMITER) {
+      const { success } = await c.env.AI_LIMITER.limit({ key: `ai:${user.id}` });
+      if (!success) {
+        return c.json(
+          {
+            error: "rate_limited",
+            message: "Demasiadas solicitudes de OCR. Espera un minuto.",
+          },
+          429,
+        );
+      }
+    }
+    const quota = await consumeAiQuota(db, user.id, rows.length, aiDailyLimit(c.env));
+    if (quota.granted === 0) {
+      return c.json(
+        {
+          code: "ai_quota_exceeded",
+          error: "ai_quota_exceeded",
+          message: `Alcanzaste el límite diario de IA (${quota.limit}). Se reinicia a medianoche UTC.`,
+        },
+        429,
+      );
+    }
+    const targets = rows.slice(0, quota.granted);
+    const items: Array<{
+      id: string;
+      ocrText: string | null;
+      ocrProcessedAt: number;
+      isDocument: boolean;
+    }> = [];
+    for (const r of targets) {
+      try {
+        const res = await ocrMediaItem(c.env, r.id, user.id);
+        if (res) items.push({ id: r.id, ...res });
+      } catch (err) {
+        console.warn("ocr_batch_item_error", r.id, err);
+      }
     }
     return c.json({ processed: items.length, items }, 200);
   })

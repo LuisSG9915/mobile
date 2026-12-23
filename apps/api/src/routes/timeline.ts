@@ -2,16 +2,24 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import {
   errorSchema,
   memoriesResponseSchema,
+  recapResponseSchema,
   TIMELINE_MAX_LIMIT,
   timelineFilterSchema,
   timelineMonthsResponseSchema,
   timelineResponseSchema,
+  tripsResponseSchema,
 } from "@photos/shared";
-import { and, desc, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { getDb } from "../db/client";
 import { media } from "../db/schema";
 import type { AppEnv } from "../env";
 import { decodeCursor, encodeCursor } from "../lib/cursor";
+import {
+  buildAnnualRecap,
+  type DetectedTrip,
+  detectTrips,
+  type MemoryMediaRow,
+} from "../lib/memories";
 import { presignGetBatch } from "../lib/s3";
 
 const memoriesRoute = createRoute({
@@ -87,6 +95,111 @@ const monthsRoute = createRoute({
     401: { content: { "application/json": { schema: errorSchema } }, description: "Sin sesión" },
   },
 });
+
+const tripsRoute = createRoute({
+  method: "get",
+  path: "/timeline/trips",
+  tags: ["timeline"],
+  summary: "Viajes automáticos detectados por GPS y fechas",
+  description:
+    "Agrupa fotos y videos tomados fuera de la ubicación habitual del usuario en viajes con fechas, ciudades y portada automática.",
+  request: {
+    query: z.object({
+      year: z.coerce.number().int().min(1990).max(2099).optional(),
+    }),
+  },
+  responses: {
+    200: {
+      content: { "application/json": { schema: tripsResponseSchema } },
+      description: "Viajes detectados",
+    },
+    401: { content: { "application/json": { schema: errorSchema } }, description: "Sin sesión" },
+  },
+});
+
+const recapRoute = createRoute({
+  method: "get",
+  path: "/timeline/recap",
+  tags: ["timeline"],
+  summary: "Recap anual de fotos, lugares, viajes y estadísticas",
+  description:
+    "Genera un resumen anual usando fechas, GPS, cámaras y favoritos ya almacenados, junto con los años disponibles.",
+  request: {
+    query: z.object({
+      year: z.coerce.number().int().min(1990).max(2099).optional(),
+    }),
+  },
+  responses: {
+    200: {
+      content: { "application/json": { schema: recapResponseSchema } },
+      description: "Resumen anual",
+    },
+    401: { content: { "application/json": { schema: errorSchema } }, description: "Sin sesión" },
+  },
+});
+
+function mapMemoryRowToTimelineItem(m: MemoryMediaRow, thumbUrls: Record<string, string>) {
+  return {
+    id: m.id,
+    sha256: m.sha256,
+    mediaType: m.mediaType,
+    takenAt: m.takenAt,
+    dateGroup: m.dateGroup,
+    city: m.city ?? null,
+    width: m.width,
+    height: m.height,
+    durationMs: m.durationMs,
+    isFavorite: m.isFavorite,
+    isScreenshot: m.isScreenshot,
+    isDocument: m.isDocument,
+    thumbhash: m.thumbhash,
+    thumbUrl: thumbUrls[m.r2KeyThumb] ?? "",
+  };
+}
+
+function mapDetectedTrip(trip: DetectedTrip, thumbUrls: Record<string, string>) {
+  return {
+    id: trip.id,
+    title: trip.title,
+    country: trip.country,
+    cities: trip.cities,
+    startDate: trip.startDate,
+    endDate: trip.endDate,
+    durationDays: trip.durationDays,
+    photoCount: trip.photoCount,
+    videoCount: trip.videoCount,
+    totalCount: trip.totalCount,
+    coverMediaId: trip.cover.id,
+    coverThumbUrl: thumbUrls[trip.cover.r2KeyThumb] ?? "",
+    coverThumbhash: trip.cover.thumbhash,
+    centerLat: trip.centerLat,
+    centerLng: trip.centerLng,
+    previewItems: trip.previewItems.map((item) => mapMemoryRowToTimelineItem(item, thumbUrls)),
+  };
+}
+
+const MEMORY_MEDIA_SELECT = {
+  id: media.id,
+  sha256: media.sha256,
+  mediaType: media.mediaType,
+  takenAt: media.takenAt,
+  dateGroup: media.dateGroup,
+  width: media.width,
+  height: media.height,
+  durationMs: media.durationMs,
+  isFavorite: media.isFavorite,
+  isScreenshot: media.isScreenshot,
+  isDocument: media.isDocument,
+  thumbhash: media.thumbhash,
+  r2KeyThumb: media.r2KeyThumb,
+  fileSize: media.fileSize,
+  latitude: media.latitude,
+  longitude: media.longitude,
+  city: media.city,
+  country: media.country,
+  cameraMake: media.cameraMake,
+  cameraModel: media.cameraModel,
+};
 
 export const timelineApp = new OpenAPIHono<AppEnv>()
   .openapi(memoriesRoute, async (c) => {
@@ -196,6 +309,156 @@ export const timelineApp = new OpenAPIHono<AppEnv>()
       .groupBy(monthExpr)
       .orderBy(desc(monthExpr));
     return c.json({ months }, 200);
+  })
+  .openapi(tripsRoute, async (c) => {
+    const user = c.get("user");
+    const { year } = c.req.valid("query");
+    const db = getDb(c.env.DB);
+
+    // Leemos los elementos geolocalizados del usuario para inferir residencia habitual y viajes.
+    const locatedRows = await db
+      .select(MEMORY_MEDIA_SELECT)
+      .from(media)
+      .where(
+        and(
+          eq(media.userId, user.id),
+          eq(media.status, "ready"),
+          isNull(media.deletedAt),
+          or(and(isNotNull(media.latitude), isNotNull(media.longitude)), isNotNull(media.city)),
+        ),
+      )
+      .limit(5000);
+
+    const normalized: MemoryMediaRow[] = locatedRows.map((r) => ({
+      ...r,
+      isFavorite: Boolean(r.isFavorite),
+      isScreenshot: Boolean(r.isScreenshot),
+      isDocument: Boolean(r.isDocument),
+    }));
+
+    const { homeCity, trips: allTrips } = detectTrips(normalized);
+    const filteredTrips = year
+      ? allTrips.filter(
+          (t) => t.startDate.startsWith(`${year}-`) || t.endDate.startsWith(`${year}-`),
+        )
+      : allTrips;
+
+    const topTrips = filteredTrips.slice(0, 30);
+    const thumbKeys = new Set<string>();
+    for (const trip of topTrips) {
+      thumbKeys.add(trip.cover.r2KeyThumb);
+      for (const item of trip.previewItems) {
+        thumbKeys.add(item.r2KeyThumb);
+      }
+    }
+    const thumbUrls = await presignGetBatch(c.env, Array.from(thumbKeys));
+
+    return c.json(
+      {
+        homeCity,
+        trips: topTrips.map((trip) => mapDetectedTrip(trip, thumbUrls)),
+      },
+      200,
+    );
+  })
+  .openapi(recapRoute, async (c) => {
+    const user = c.get("user");
+    const { year: requestedYear } = c.req.valid("query");
+    const db = getDb(c.env.DB);
+
+    const yearExpr = sql<string>`substr(${media.dateGroup}, 1, 4)`;
+    const yearRowsRes = await db
+      .select({ year: yearExpr })
+      .from(media)
+      .where(and(eq(media.userId, user.id), eq(media.status, "ready"), isNull(media.deletedAt)))
+      .groupBy(yearExpr)
+      .orderBy(desc(yearExpr));
+
+    const availableYears = yearRowsRes
+      .map((r) => Number.parseInt(r.year, 10))
+      .filter((y) => Number.isFinite(y) && y >= 1990 && y <= 2099);
+
+    const fallbackYear = availableYears[0] ?? new Date().getUTCFullYear();
+    const targetYear = requestedYear ?? fallbackYear;
+
+    const [yearMediaRows, locatedRows] = await Promise.all([
+      db
+        .select(MEMORY_MEDIA_SELECT)
+        .from(media)
+        .where(
+          and(
+            eq(media.userId, user.id),
+            eq(media.status, "ready"),
+            isNull(media.deletedAt),
+            gte(media.dateGroup, `${targetYear}-01-01`),
+            lte(media.dateGroup, `${targetYear}-12-31`),
+          ),
+        )
+        .limit(5000),
+      db
+        .select(MEMORY_MEDIA_SELECT)
+        .from(media)
+        .where(
+          and(
+            eq(media.userId, user.id),
+            eq(media.status, "ready"),
+            isNull(media.deletedAt),
+            or(and(isNotNull(media.latitude), isNotNull(media.longitude)), isNotNull(media.city)),
+          ),
+        )
+        .limit(5000),
+    ]);
+
+    const normalizedYear: MemoryMediaRow[] = yearMediaRows.map((r) => ({
+      ...r,
+      isFavorite: Boolean(r.isFavorite),
+      isScreenshot: Boolean(r.isScreenshot),
+      isDocument: Boolean(r.isDocument),
+    }));
+    const normalizedLocated: MemoryMediaRow[] = locatedRows.map((r) => ({
+      ...r,
+      isFavorite: Boolean(r.isFavorite),
+      isScreenshot: Boolean(r.isScreenshot),
+      isDocument: Boolean(r.isDocument),
+    }));
+
+    const recap = buildAnnualRecap(normalizedYear, targetYear);
+    const { trips: allTrips } = detectTrips(normalizedLocated);
+    const yearTrips = allTrips
+      .filter(
+        (t) => t.startDate.startsWith(`${targetYear}-`) || t.endDate.startsWith(`${targetYear}-`),
+      )
+      .slice(0, 12);
+
+    const thumbKeys = new Set<string>();
+    for (const item of recap.highlights) thumbKeys.add(item.r2KeyThumb);
+    for (const trip of yearTrips) {
+      thumbKeys.add(trip.cover.r2KeyThumb);
+      for (const item of trip.previewItems) thumbKeys.add(item.r2KeyThumb);
+    }
+    const thumbUrls = await presignGetBatch(c.env, Array.from(thumbKeys));
+
+    return c.json(
+      {
+        year: recap.year,
+        availableYears,
+        totalPhotos: recap.totalPhotos,
+        totalVideos: recap.totalVideos,
+        totalCount: recap.totalCount,
+        favoritesCount: recap.favoritesCount,
+        totalBytes: recap.totalBytes,
+        activeDays: recap.activeDays,
+        countriesCount: recap.countriesCount,
+        busiestMonth: recap.busiestMonth,
+        monthlyCounts: recap.monthlyCounts,
+        topCities: recap.topCities,
+        topCameras: recap.topCameras,
+        tripsCount: yearTrips.length,
+        trips: yearTrips.map((t) => mapDetectedTrip(t, thumbUrls)),
+        highlights: recap.highlights.map((item) => mapMemoryRowToTimelineItem(item, thumbUrls)),
+      },
+      200,
+    );
   })
   .openapi(timelineRoute, async (c) => {
     const user = c.get("user");

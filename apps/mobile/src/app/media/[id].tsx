@@ -13,6 +13,7 @@ import {
   Info,
   MapPin,
   Plus,
+  ScanText,
   Share2,
   Sparkles,
   Trash2,
@@ -445,6 +446,20 @@ export default function MediaViewer() {
       }
     },
     onError: (err: Error) => toast.error(toUserMessage(err, t.viewer.autoTagFailed)),
+  });
+
+  const ocrMutation = useMutation({
+    mutationFn: () => api.ocrMedia(activeId),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ["media", activeId] });
+      void qc.invalidateQueries({ queryKey: ["search"] });
+      if (res.ocrText) {
+        toast.success(t.viewer.ocrSuccess);
+      } else {
+        toast.info(t.viewer.ocrEmpty);
+      }
+    },
+    onError: (err: Error) => toast.error(toUserMessage(err, t.viewer.ocrFailed)),
   });
 
   const isFav =
@@ -1146,6 +1161,48 @@ export default function MediaViewer() {
                       ))
                     )}
                   </View>
+                </View>
+              ) : null}
+
+              {/* Sección de OCR (texto extraído) solo para fotos remotas */}
+              {!isLocalItem && d.mediaType === "photo" ? (
+                <View className="py-2 border-b border-neutral-100 dark:border-neutral-800 gap-2">
+                  <View className="flex-row items-center justify-between">
+                    <Text className="text-xs font-semibold text-neutral-500 uppercase tracking-wider">
+                      {t.viewer.ocrTitle}
+                    </Text>
+                    <Pressable
+                      onPress={() => ocrMutation.mutate()}
+                      disabled={ocrMutation.isPending}
+                      hitSlop={8}
+                      className="flex-row items-center gap-1 active:opacity-70"
+                    >
+                      <ScanText size={13} color="#6366f1" />
+                      <Text className="text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                        {ocrMutation.isPending
+                          ? t.viewer.ocrExtracting
+                          : "ocrProcessedAt" in d && d.ocrProcessedAt
+                            ? t.viewer.ocrRescan
+                            : t.viewer.ocrExtract}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  {"ocrText" in d && d.ocrText ? (
+                    <View className="bg-neutral-100 dark:bg-neutral-800 rounded-xl p-2.5">
+                      <Text
+                        selectable
+                        className="text-xs text-neutral-800 dark:text-neutral-200 leading-5"
+                      >
+                        {d.ocrText}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text className="text-xs text-neutral-400">
+                      {"ocrProcessedAt" in d && d.ocrProcessedAt
+                        ? t.viewer.ocrEmpty
+                        : t.viewer.ocrNoneYet}
+                    </Text>
+                  )}
                 </View>
               ) : null}
 

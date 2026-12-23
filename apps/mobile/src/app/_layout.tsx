@@ -63,6 +63,7 @@ function RootNavigator() {
         <Stack.Screen name="cleaner" />
         <Stack.Screen name="map" />
         <Stack.Screen name="search" />
+        <Stack.Screen name="recap" />
         <Stack.Screen name="admin" />
         <Stack.Screen name="albums/[id]" />
       </Stack.Protected>

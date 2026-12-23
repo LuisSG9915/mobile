@@ -273,6 +273,8 @@ export const mediaDetailSchema = timelineItemSchema.extend({
   locationName: z.string().nullable().default(null),
   caption: z.string().nullable().default(null),
   tags: z.array(z.string()).default([]),
+  ocrText: z.string().nullable().default(null),
+  ocrProcessedAt: z.number().nullable().default(null),
   createdAt: z.number(),
   deletedAt: z.number().nullable(),
   originalUrl: z.string(),
@@ -281,7 +283,22 @@ export const mediaDetailSchema = timelineItemSchema.extend({
 export const updateMediaSchema = z.object({
   caption: z.string().trim().max(1000).nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(50)).max(30).optional(),
+  ocrText: z.string().trim().max(4000).nullable().optional(),
 });
+
+export const ocrResponseSchema = z.object({
+  id: z.string(),
+  ocrText: z.string().nullable(),
+  ocrProcessedAt: z.number(),
+  isDocument: z.boolean(),
+});
+export type OcrResponse = z.infer<typeof ocrResponseSchema>;
+
+export const ocrBatchResponseSchema = z.object({
+  processed: z.number(),
+  items: z.array(ocrResponseSchema),
+});
+export type OcrBatchResponse = z.infer<typeof ocrBatchResponseSchema>;
 
 export const autoTagResponseSchema = z.object({
   id: z.string(),
@@ -547,6 +564,7 @@ export const searchQuerySchema = z.object({
   q: z.string().trim().max(200).optional(),
   tag: z.string().trim().max(100).optional(),
   city: z.string().trim().max(100).optional(),
+  camera: z.string().trim().max(100).optional(),
   filter: searchFilterSchema.optional().default("all"),
   dateFrom: z
     .string()
@@ -562,10 +580,23 @@ export const searchQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(60),
 });
 
+export const searchParsedSummarySchema = z.object({
+  textQuery: z.string(),
+  filter: searchFilterSchema.optional(),
+  dateFrom: z.string().optional(),
+  dateTo: z.string().optional(),
+  minBytes: z.number().optional(),
+  maxBytes: z.number().optional(),
+  camera: z.string().optional(),
+  chips: z.array(z.string()),
+});
+export type SearchParsedSummary = z.infer<typeof searchParsedSummarySchema>;
+
 export const searchResponseSchema = z.object({
   items: z.array(timelineItemSchema),
   nextCursor: z.string().nullable(),
   totalMatches: z.number().optional(),
+  parsed: searchParsedSummarySchema.optional(),
 });
 
 export const tagCountSchema = z.object({
@@ -866,3 +897,67 @@ export const mediaManifestResponseSchema = z.object({
 export type MediaManifestQuery = z.infer<typeof mediaManifestQuerySchema>;
 export type MediaManifestItem = z.infer<typeof mediaManifestItemSchema>;
 export type MediaManifestResponse = z.infer<typeof mediaManifestResponseSchema>;
+
+// ---------- Viajes automáticos y Recap anual ----------
+
+export const tripGroupSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  country: z.string().nullable(),
+  cities: z.array(z.string()),
+  startDate: z.string(),
+  endDate: z.string(),
+  durationDays: z.number().int().positive(),
+  photoCount: z.number().int().nonnegative(),
+  videoCount: z.number().int().nonnegative(),
+  totalCount: z.number().int().positive(),
+  coverMediaId: z.string(),
+  coverThumbUrl: z.string(),
+  coverThumbhash: z.string(),
+  centerLat: z.number().nullable(),
+  centerLng: z.number().nullable(),
+  previewItems: z.array(timelineItemSchema),
+});
+export type TripGroup = z.infer<typeof tripGroupSchema>;
+
+export const tripsResponseSchema = z.object({
+  homeCity: z.string().nullable(),
+  trips: z.array(tripGroupSchema),
+});
+export type TripsResponse = z.infer<typeof tripsResponseSchema>;
+
+export const recapMonthStatSchema = z.object({
+  month: z.string(),
+  count: z.number().int().nonnegative(),
+});
+
+export const recapCityStatSchema = z.object({
+  city: z.string(),
+  country: z.string().nullable(),
+  count: z.number().int().positive(),
+});
+
+export const recapCameraStatSchema = z.object({
+  name: z.string(),
+  count: z.number().int().positive(),
+});
+
+export const recapResponseSchema = z.object({
+  year: z.number().int(),
+  availableYears: z.array(z.number().int()),
+  totalPhotos: z.number().int().nonnegative(),
+  totalVideos: z.number().int().nonnegative(),
+  totalCount: z.number().int().nonnegative(),
+  favoritesCount: z.number().int().nonnegative(),
+  totalBytes: z.number().int().nonnegative(),
+  activeDays: z.number().int().nonnegative(),
+  countriesCount: z.number().int().nonnegative(),
+  busiestMonth: recapMonthStatSchema.nullable(),
+  monthlyCounts: z.array(recapMonthStatSchema),
+  topCities: z.array(recapCityStatSchema),
+  topCameras: z.array(recapCameraStatSchema),
+  tripsCount: z.number().int().nonnegative(),
+  trips: z.array(tripGroupSchema),
+  highlights: z.array(timelineItemSchema),
+});
+export type RecapResponse = z.infer<typeof recapResponseSchema>;

@@ -1,22 +1,30 @@
-import type { SearchFilter, TimelineItem } from "@photos/shared";
+import {
+  parseNaturalSearchQuery,
+  type SearchFilter,
+  type TimelineItem,
+  type TripGroup,
+} from "@photos/shared";
 import { FlashList } from "@shopify/flash-list";
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { Image } from "expo-image";
-import { router } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import {
   Calendar,
   ChevronLeft,
+  Compass,
+  FileText,
   Heart,
   Images,
   MapPin,
   Play,
+  ScanText,
   Search,
   Sparkles,
   Tag,
   Trash2,
   X,
 } from "lucide-react-native";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -27,12 +35,16 @@ import {
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { toast } from "sonner-native";
 import { api } from "../api/client";
 import { t } from "../i18n/es";
 import { formatDuration } from "../lib/format";
 import { isExploreZeroQueryState } from "../lib/story-player";
 import { useDebouncedValue } from "../lib/use-debounced-value";
+import { toUserMessage } from "../lib/user-message";
 import { EmptyState } from "../ui";
+
+const QUICK_NATURAL_EXAMPLES = ["playa 2023", "videos >50 MB", "Canon", "recibo", "vuelo", "IBAN"];
 
 const FILTER_TYPES: { key: SearchFilter; label: string }[] = [
   { key: "all", label: t.search.all },
@@ -78,6 +90,11 @@ function ExploreHub({
   width,
   places,
   tags,
+  trips,
+  ocrPending,
+  onQuickQuery,
+  onTrip,
+  onRunOcrBatch,
   onCity,
   onTag,
   onFilter,
@@ -86,6 +103,11 @@ function ExploreHub({
   width: number;
   places: { city: string; count: number }[];
   tags: { tag: string; count: number }[];
+  trips: TripGroup[];
+  ocrPending: boolean;
+  onQuickQuery: (q: string) => void;
+  onTrip: (trip: TripGroup) => void;
+  onRunOcrBatch: () => void;
   onCity: (city: string) => void;
   onTag: (tag: string) => void;
   onFilter: (filter: SearchFilter) => void;
@@ -98,6 +120,107 @@ function ExploreHub({
       contentContainerStyle={{ padding: 16, gap: 24 }}
       showsVerticalScrollIndicator={false}
     >
+      {/* Ejemplos de búsqueda natural y OCR */}
+      <View className="gap-2.5">
+        <Text className="text-xs font-semibold uppercase tracking-wider text-neutral-500">
+          {t.search.quickExamples}
+        </Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 8 }}
+        >
+          {QUICK_NATURAL_EXAMPLES.map((example) => (
+            <Pressable
+              key={example}
+              onPress={() => onQuickQuery(example)}
+              className="px-3 py-1.5 rounded-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 active:opacity-80"
+            >
+              <Text className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                {example}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </View>
+
+      {/* Recuerdos: Recap anual y Viajes automáticos */}
+      <View className="gap-3">
+        <View className="flex-row items-center justify-between">
+          <Text className="text-base font-bold text-neutral-900 dark:text-white">
+            {t.search.tripsSection}
+          </Text>
+          <Pressable
+            onPress={() => router.push("/recap")}
+            hitSlop={8}
+            className="flex-row items-center gap-1"
+          >
+            <Sparkles size={14} color="#4f46e5" />
+            <Text className="text-xs font-semibold text-accent">{t.search.openRecap}</Text>
+          </Pressable>
+        </View>
+
+        <Pressable
+          onPress={() => router.push("/recap")}
+          className="flex-row items-center gap-3 rounded-2xl bg-indigo-600/10 dark:bg-indigo-500/15 border border-indigo-500/25 px-4 py-3.5 active:opacity-85"
+        >
+          <Sparkles size={22} color="#4f46e5" />
+          <View className="flex-1">
+            <Text className="text-sm font-bold text-indigo-700 dark:text-indigo-300">
+              {t.search.openRecap}
+            </Text>
+            <Text className="text-xs text-neutral-600 dark:text-neutral-400">
+              {t.search.openRecapHint}
+            </Text>
+          </View>
+        </Pressable>
+
+        {trips.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 10 }}
+          >
+            {trips.slice(0, 8).map((trip) => (
+              <Pressable
+                key={trip.id}
+                onPress={() => onTrip(trip)}
+                className="w-48 rounded-2xl overflow-hidden bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 active:opacity-85"
+              >
+                <View className="h-24 bg-neutral-200 dark:bg-neutral-800">
+                  {trip.coverThumbUrl ? (
+                    <Image
+                      source={{ uri: trip.coverThumbUrl }}
+                      placeholder={
+                        trip.coverThumbhash ? { thumbhash: trip.coverThumbhash } : undefined
+                      }
+                      contentFit="cover"
+                      style={{ width: "100%", height: "100%" }}
+                    />
+                  ) : null}
+                  <View className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/60 flex-row items-center gap-1">
+                    <Compass size={10} color="#fff" />
+                    <Text className="text-[10px] font-medium text-white">
+                      {t.memories.tripDays(trip.durationDays)}
+                    </Text>
+                  </View>
+                </View>
+                <View className="p-2.5 gap-0.5">
+                  <Text
+                    className="text-sm font-semibold text-neutral-900 dark:text-white"
+                    numberOfLines={1}
+                  >
+                    {trip.title}
+                  </Text>
+                  <Text className="text-[11px] text-neutral-500" numberOfLines={1}>
+                    {trip.startDate} · {t.memories.tripItems(trip.totalCount)}
+                  </Text>
+                </View>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
+      </View>
       <View className="gap-3">
         <View className="flex-row items-center justify-between">
           <Text className="text-base font-bold text-neutral-900 dark:text-white">
@@ -204,6 +327,35 @@ function ExploreHub({
           {t.search.utilities}
         </Text>
         <Pressable
+          onPress={onRunOcrBatch}
+          disabled={ocrPending}
+          className="flex-row items-center gap-3 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-4 py-3.5 active:opacity-80"
+        >
+          {ocrPending ? (
+            <ActivityIndicator size="small" color="#4f46e5" />
+          ) : (
+            <ScanText size={20} color="#4f46e5" />
+          )}
+          <View className="flex-1">
+            <Text className="text-sm font-semibold text-neutral-900 dark:text-white">
+              {ocrPending ? t.search.ocrBatchRunning : t.search.ocrUtility}
+            </Text>
+            <Text className="text-xs text-neutral-500">{t.search.ocrUtilityHint}</Text>
+          </View>
+        </Pressable>
+        <Pressable
+          onPress={() => onFilter("documents")}
+          className="flex-row items-center gap-3 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-4 py-3.5 active:opacity-80"
+        >
+          <FileText size={20} color="#0ea5e9" />
+          <View className="flex-1">
+            <Text className="text-sm font-semibold text-neutral-900 dark:text-white">
+              {t.search.documents}
+            </Text>
+            <Text className="text-xs text-neutral-500">Recibos, facturas, boletos e IBAN</Text>
+          </View>
+        </Pressable>
+        <Pressable
           onPress={() => router.push("/cleaner")}
           className="flex-row items-center gap-3 rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-4 py-3.5 active:opacity-80"
         >
@@ -233,14 +385,34 @@ function ExploreHub({
 }
 
 export default function SearchScreen() {
+  const params = useLocalSearchParams<{
+    q?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    label?: string;
+  }>();
   const { width } = useWindowDimensions();
-  const [searchText, setSearchText] = useState("");
+  const [searchText, setSearchText] = useState(params.q ?? "");
   const [selectedFilter, setSelectedFilter] = useState<SearchFilter>("all");
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [selectedCity, setSelectedCity] = useState<string | null>(null);
   const [selectedSize, setSelectedSize] = useState<"all" | "10mb" | "50mb">("all");
   const [dateRange, setDateRange] = useState<"all" | "week" | "month">("all");
+  const [customDateRange, setCustomDateRange] = useState<{
+    from: string;
+    to: string;
+    label: string;
+  } | null>(
+    params.dateFrom && params.dateTo
+      ? {
+          from: params.dateFrom,
+          to: params.dateTo,
+          label: params.label ?? `${params.dateFrom} → ${params.dateTo}`,
+        }
+      : null,
+  );
   const debouncedSearchText = useDebouncedValue(searchText, 250);
+  const parsedPreview = useMemo(() => parseNaturalSearchQuery(searchText), [searchText]);
 
   const tagsQuery = useQuery({
     queryKey: ["tags"],
@@ -252,14 +424,34 @@ export default function SearchScreen() {
     queryFn: () => api.places(),
   });
 
+  const tripsQuery = useQuery({
+    queryKey: ["trips"],
+    queryFn: () => api.trips(),
+  });
+
+  const ocrBatchMutation = useMutation({
+    mutationFn: () => api.ocrBatch(),
+    onSuccess: (res) => {
+      if (res.processed > 0) {
+        toast.success(t.search.ocrBatchDone(res.processed));
+      } else {
+        toast.info(t.search.ocrBatchEmpty);
+      }
+    },
+    onError: (err: Error) => toast.error(toUserMessage(err, t.viewer.ocrFailed)),
+  });
+
   const minBytes =
     selectedSize === "10mb" ? 10_000_000 : selectedSize === "50mb" ? 50_000_000 : undefined;
   const daysAgo = (days: number) =>
     new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
   const dateFrom =
-    dateRange === "week" ? daysAgo(7) : dateRange === "month" ? daysAgo(30) : undefined;
+    customDateRange?.from ??
+    (dateRange === "week" ? daysAgo(7) : dateRange === "month" ? daysAgo(30) : undefined);
+  const dateTo = customDateRange?.to;
   const showExploreHub =
     selectedSize === "all" &&
+    !customDateRange &&
     isExploreZeroQueryState({
       debouncedSearch: debouncedSearchText,
       selectedMediaType: selectedFilter === "all" ? null : selectedFilter,
@@ -278,6 +470,8 @@ export default function SearchScreen() {
       selectedCity,
       selectedSize,
       dateRange,
+      customDateRange?.from ?? null,
+      customDateRange?.to ?? null,
     ],
     queryFn: ({ pageParam }) =>
       api.search({
@@ -286,6 +480,7 @@ export default function SearchScreen() {
         city: selectedCity || undefined,
         filter: selectedFilter,
         dateFrom,
+        dateTo,
         minBytes,
         cursor: pageParam,
         limit: 60,
@@ -304,6 +499,7 @@ export default function SearchScreen() {
   const totalMatches = searchQuery.data?.pages[0]?.totalMatches ?? 0;
   const availableTags = tagsQuery.data?.tags ?? [];
   const availablePlaces = placesQuery.data?.places ?? [];
+  const availableTrips = tripsQuery.data?.trips ?? [];
 
   return (
     <SafeAreaView className="flex-1 bg-neutral-50 dark:bg-black" edges={["top", "bottom"]}>
@@ -346,6 +542,23 @@ export default function SearchScreen() {
           ) : null}
         </View>
       </View>
+
+      {/* Chips detectados por búsqueda natural */}
+      {parsedPreview.chips.length > 0 ? (
+        <View className="flex-row flex-wrap items-center gap-1.5 px-3 py-1.5 bg-indigo-50/70 dark:bg-indigo-950/30 border-b border-indigo-200/40 dark:border-indigo-900/40">
+          <Sparkles size={12} color="#6366f1" />
+          {parsedPreview.chips.map((chip) => (
+            <View
+              key={chip}
+              className="px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60"
+            >
+              <Text className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-200">
+                {chip}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : null}
 
       {/* Filtros de Tipo y Tamaño */}
       {showExploreHub ? null : (
@@ -414,6 +627,17 @@ export default function SearchScreen() {
                 {t.search.moreThan50MB}
               </Text>
             </Pressable>
+
+            {customDateRange ? (
+              <Pressable
+                onPress={() => setCustomDateRange(null)}
+                className="px-3 py-1.5 rounded-full border bg-accent/10 border-accent/30 flex-row items-center gap-1"
+              >
+                <Compass size={12} color="#4f46e5" />
+                <Text className="text-xs font-semibold text-accent">{customDateRange.label}</Text>
+                <X size={12} color="#4f46e5" />
+              </Pressable>
+            ) : null}
 
             {dateRange !== "all" ? (
               <Pressable
@@ -514,6 +738,17 @@ export default function SearchScreen() {
           width={width}
           places={availablePlaces}
           tags={availableTags}
+          trips={availableTrips}
+          ocrPending={ocrBatchMutation.isPending}
+          onQuickQuery={(q) => setSearchText(q)}
+          onTrip={(trip) =>
+            setCustomDateRange({
+              from: trip.startDate,
+              to: trip.endDate,
+              label: trip.title,
+            })
+          }
+          onRunOcrBatch={() => ocrBatchMutation.mutate()}
           onCity={(city) => {
             setSelectedCity(city);
             setSearchText(city);
@@ -539,6 +774,7 @@ export default function SearchScreen() {
               setSelectedCity(null);
               setSelectedSize("all");
               setDateRange("all");
+              setCustomDateRange(null);
             }}
           />
         </View>

@@ -116,6 +116,9 @@ export const media = sqliteTable(
     // Clasificación automática de capturas y documentos
     isScreenshot: integer("is_screenshot", { mode: "boolean" }).notNull().default(false),
     isDocument: integer("is_document", { mode: "boolean" }).notNull().default(false),
+    // Texto extraído por OCR (indexado en media_fts) y marca de escaneo
+    ocrText: text("ocr_text"),
+    ocrProcessedAt: integer("ocr_processed_at"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
     deletedAt: integer("deleted_at"),
@@ -131,6 +134,7 @@ export const media = sqliteTable(
     index("idx_media_city").on(t.userId, t.city),
     index("idx_media_screenshot").on(t.userId, t.isScreenshot),
     index("idx_media_document").on(t.userId, t.isDocument),
+    index("idx_media_ocr_pending").on(t.userId, t.ocrProcessedAt),
   ],
 );
 

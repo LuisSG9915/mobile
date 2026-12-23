@@ -29,8 +29,11 @@ import type {
   MultipartInitResponse,
   MultipartPresignPartsInput,
   MultipartPresignPartsResponse,
+  OcrBatchResponse,
+  OcrResponse,
   PlacesResponse,
   PublicAlbumResponse,
+  RecapResponse,
   SearchQuery,
   SearchResponse,
   ShareAlbumResponse,
@@ -42,6 +45,7 @@ import type {
   TimelineMonthsResponse,
   TimelineResponse,
   TrashResponse,
+  TripsResponse,
   UpdateAlbumInput,
   UpdateMediaInput,
   UploadCancelResponse,
@@ -226,6 +230,16 @@ export const api = {
     return apiFetch(`/v1/timeline/memories${qs ? `?${qs}` : ""}`).then((r) => r.json());
   },
 
+  trips: (year?: number): Promise<TripsResponse> => {
+    const qs = year != null ? `?year=${year}` : "";
+    return apiFetch(`/v1/timeline/trips${qs}`).then((r) => r.json());
+  },
+
+  recap: (year?: number): Promise<RecapResponse> => {
+    const qs = year != null ? `?year=${year}` : "";
+    return apiFetch(`/v1/timeline/recap${qs}`).then((r) => r.json());
+  },
+
   mediaDetail: (id: string): Promise<MediaDetail> =>
     apiFetch(`/v1/media/${id}`).then((r) => r.json()),
 
@@ -246,6 +260,12 @@ export const api = {
 
   autoTagBatch: (): Promise<AutoTagBatchResponse> =>
     apiFetch("/v1/media/auto-tag-batch", { method: "POST" }).then((r) => r.json()),
+
+  ocrMedia: (id: string): Promise<OcrResponse> =>
+    apiFetch(`/v1/media/${id}/ocr`, { method: "POST" }).then((r) => r.json()),
+
+  ocrBatch: (): Promise<OcrBatchResponse> =>
+    apiFetch("/v1/media/ocr-batch", { method: "POST" }).then((r) => r.json()),
 
   trash: (params?: { cursor?: string; limit?: number }): Promise<TrashResponse> => {
     const q = new URLSearchParams();
@@ -342,6 +362,7 @@ export const api = {
     if (query.q) q.set("q", query.q);
     if (query.tag) q.set("tag", query.tag);
     if (query.city) q.set("city", query.city);
+    if (query.camera) q.set("camera", query.camera);
     if (query.filter && query.filter !== "all") q.set("filter", query.filter);
     if (query.dateFrom) q.set("dateFrom", query.dateFrom);
     if (query.dateTo) q.set("dateTo", query.dateTo);

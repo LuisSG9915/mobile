@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 import {
   errorSchema,
+  parseNaturalSearchQuery,
   searchQuerySchema,
   searchResponseSchema,
   tagsQuerySchema,
@@ -96,7 +97,7 @@ export const searchApp = new OpenAPIHono<AppEnv>()
   })
   .openapi(searchRoute, async (c) => {
     const user = c.get("user");
-    const { q, tag, city, filter, dateFrom, dateTo, minBytes, maxBytes, cursor, limit } =
+    const { q, tag, city, camera, filter, dateFrom, dateTo, minBytes, maxBytes, cursor, limit } =
       c.req.valid("query");
 
     let cur: { t: number; id: string } | null = null;
@@ -110,6 +111,16 @@ export const searchApp = new OpenAPIHono<AppEnv>()
       }
     }
 
+    // Interpretación de búsqueda natural: los filtros explícitos de query tienen prioridad.
+    const parsed = q ? parseNaturalSearchQuery(q) : undefined;
+    const effectiveFilter = filter !== "all" ? filter : (parsed?.filter ?? "all");
+    const effectiveDateFrom = dateFrom ?? parsed?.dateFrom;
+    const effectiveDateTo = dateTo ?? parsed?.dateTo;
+    const effectiveMinBytes = minBytes ?? parsed?.minBytes;
+    const effectiveMaxBytes = maxBytes ?? parsed?.maxBytes;
+    const effectiveCamera = camera ?? parsed?.camera;
+    const effectiveText = parsed ? parsed.textQuery : (q ?? "");
+
     const db = getDb(c.env.DB);
     const baseConditions = [
       eq(media.userId, user.id),
@@ -117,18 +128,25 @@ export const searchApp = new OpenAPIHono<AppEnv>()
       isNull(media.deletedAt),
     ];
 
-    if (filter === "photos") baseConditions.push(eq(media.mediaType, "photo"));
-    else if (filter === "videos") baseConditions.push(eq(media.mediaType, "video"));
-    else if (filter === "favorites") baseConditions.push(eq(media.isFavorite, true));
-    else if (filter === "screenshots") baseConditions.push(eq(media.isScreenshot, true));
-    else if (filter === "documents") baseConditions.push(eq(media.isDocument, true));
+    if (effectiveFilter === "photos") baseConditions.push(eq(media.mediaType, "photo"));
+    else if (effectiveFilter === "videos") baseConditions.push(eq(media.mediaType, "video"));
+    else if (effectiveFilter === "favorites") baseConditions.push(eq(media.isFavorite, true));
+    else if (effectiveFilter === "screenshots") baseConditions.push(eq(media.isScreenshot, true));
+    else if (effectiveFilter === "documents") baseConditions.push(eq(media.isDocument, true));
 
-    if (dateFrom) baseConditions.push(gte(media.dateGroup, dateFrom));
-    if (dateTo) baseConditions.push(lte(media.dateGroup, dateTo));
+    if (effectiveDateFrom) baseConditions.push(gte(media.dateGroup, effectiveDateFrom));
+    if (effectiveDateTo) baseConditions.push(lte(media.dateGroup, effectiveDateTo));
 
-    if (minBytes != null) baseConditions.push(gte(media.fileSize, minBytes));
-    if (maxBytes != null) baseConditions.push(lte(media.fileSize, maxBytes));
+    if (effectiveMinBytes != null) baseConditions.push(gte(media.fileSize, effectiveMinBytes));
+    if (effectiveMaxBytes != null) baseConditions.push(lte(media.fileSize, effectiveMaxBytes));
     if (city) baseConditions.push(eq(media.city, city));
+
+    if (effectiveCamera) {
+      const pattern = `%${effectiveCamera.trim().toLowerCase()}%`;
+      baseConditions.push(
+        sql`(lower(coalesce(${media.cameraMake}, '')) LIKE ${pattern} OR lower(coalesce(${media.cameraModel}, '')) LIKE ${pattern} OR lower(coalesce(${media.lensModel}, '')) LIKE ${pattern})`,
+      );
+    }
 
     if (tag) {
       baseConditions.push(
@@ -136,15 +154,9 @@ export const searchApp = new OpenAPIHono<AppEnv>()
       );
     }
 
-    if (q) {
-      const tokens = q
-        .trim()
-        .split(/\s+/)
-        .map((t) => t.replace(/[^\p{L}\p{N}]/gu, ""))
-        .filter(Boolean)
-        .slice(0, 8);
-      if (tokens.length > 0) {
-        const ftsMatch = tokens.map((t) => `"${t}"*`).join(" AND ");
+    if (effectiveText) {
+      const ftsMatch = buildFts5PrefixQuery(effectiveText);
+      if (ftsMatch) {
         baseConditions.push(
           sql`${media.id} IN (SELECT media_id FROM media_fts WHERE media_fts MATCH ${ftsMatch} AND user_id = ${user.id} ORDER BY bm25(media_fts))`,
         );
@@ -208,7 +220,7 @@ export const searchApp = new OpenAPIHono<AppEnv>()
       thumbUrl: thumbUrls[row.r2KeyThumb] ?? "",
     }));
 
-    return c.json({ items, nextCursor, totalMatches }, 200);
+    return c.json({ items, nextCursor, totalMatches, parsed }, 200);
   });
 
 export function buildFts5PrefixQuery(rawInput: string): string | null {

@@ -25,6 +25,7 @@ import { tagMediaItem } from "../lib/ai";
 import { aiDailyLimit, consumeAiQuota } from "../lib/ai-quota";
 import { geocodeMediaItem } from "../lib/geo";
 import { originalKey, previewKey, thumbKey } from "../lib/keys";
+import { ocrMediaItem } from "../lib/ocr";
 import {
   abortMultipartUpload,
   completeMultipartUpload,
@@ -633,6 +634,20 @@ export const uploadsApp = new OpenAPIHono<AppEnv>()
           console.warn("auto_tag_upload_error", row.id, err);
         });
         c.executionCtx?.waitUntil?.(backgroundTag);
+      }
+
+      if (row.mediaType === "photo" && (row.isScreenshot || row.isDocument)) {
+        const ocrQuota = await consumeAiQuota(db, user.id, 1, aiDailyLimit(c.env)).catch(() => ({
+          granted: 0,
+          used: 0,
+          limit: 0,
+        }));
+        if (ocrQuota.granted > 0) {
+          const backgroundOcr = ocrMediaItem(c.env, row.id, user.id).catch((err) => {
+            console.warn("ocr_upload_error", row.id, err);
+          });
+          c.executionCtx?.waitUntil?.(backgroundOcr);
+        }
       }
     }
 
