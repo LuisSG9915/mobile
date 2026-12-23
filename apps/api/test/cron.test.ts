@@ -60,6 +60,26 @@ describe("cron cleanup", () => {
     expect(await env.BUCKET.head(`users/${userId}/originals/${newSha}.jpg`)).not.toBeNull();
   });
 
+  it("purga más de 100 pending obsoletos en una pasada (límite de parámetros D1)", async () => {
+    const { userId } = await createUser();
+    const TOTAL = 150;
+    const stale = Date.now() - 25 * 3600 * 1000;
+    for (let i = 0; i < TOTAL; i++) {
+      await seed(userId, {
+        seed: `bulk${String(i).padStart(3, "0")}`,
+        status: "pending",
+        createdAt: stale,
+        updatedAt: stale,
+      });
+    }
+
+    await runCleanup(env);
+
+    const db = getDb(env.DB);
+    const rows = await db.select().from(media).where(eq(media.userId, userId)).all();
+    expect(rows.length).toBe(0);
+  });
+
   it("NO purga pending con created_at viejo pero updated_at fresco (re-init reciente)", async () => {
     const { userId } = await createUser();
     // La subida se inició hace 2 días pero el cliente re-inició hace 1 h:

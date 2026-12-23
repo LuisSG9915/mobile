@@ -3,6 +3,7 @@ import { getDb } from "../db/client";
 import { media, session, systemState, verification } from "../db/schema";
 import type { Bindings } from "../env";
 import { abortStaleMultipartUploads } from "../lib/s3";
+import { chunk } from "../lib/slices";
 import {
   reconcileStorageStats,
   releaseStorageReservation,
@@ -91,7 +92,11 @@ export async function runCleanup(env: Bindings): Promise<void> {
       ),
     );
     const pendingIds = stalePending.map((m) => m.id);
-    await db.delete(media).where(inArray(media.id, pendingIds));
+    // D1 limita a 100 parámetros por consulta: el lote de 500 se borra en
+    // trozos o el cron falla con "too many SQL variables" en cuanto hay >100.
+    for (const slice of chunk(pendingIds, 90)) {
+      await db.delete(media).where(inArray(media.id, slice));
+    }
     // Una query por usuario, no por fila: el cron tiene un tope de 1.000
     // consultas D1 por invocación y una papelera grande lo superaba.
     const pendingByUser = new Map<string, number>();
@@ -118,7 +123,9 @@ export async function runCleanup(env: Bindings): Promise<void> {
       ),
     );
     const trashIds = expiredTrash.map((m) => m.id);
-    await db.delete(media).where(inArray(media.id, trashIds));
+    for (const slice of chunk(trashIds, 90)) {
+      await db.delete(media).where(inArray(media.id, slice));
+    }
     // Agregado por usuario: una actualización por usuario y lote.
     const trashByUser = new Map<string, { bytes: number; count: number }>();
     for (const m of expiredTrash) {
