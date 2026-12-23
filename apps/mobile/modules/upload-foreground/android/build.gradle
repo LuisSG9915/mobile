@@ -26,6 +26,9 @@ android {
 dependencies {
   implementation project(':expo-modules-core')
   implementation "androidx.core:core-ktx:1.13.1"
+  // La misma versión que usa expo-background-task.
+  implementation "androidx.work:work-runtime-ktx:2.9.1"
+  implementation "com.facebook.react:react-android"
 }
 
 def safeExtGet(prop, fallback) {

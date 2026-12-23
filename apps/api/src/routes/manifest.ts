@@ -49,6 +49,7 @@ export const manifestApp = new OpenAPIHono<AppEnv>().openapi(manifestRoute, asyn
     eq(media.userId, user.id),
     eq(media.status, "ready"),
     isNull(media.deletedAt),
+    eq(media.isPrivate, false),
   ];
   if (year) conditions.push(sql`substr(${media.dateGroup}, 1, 4) = ${year}`);
   if (albumId) {

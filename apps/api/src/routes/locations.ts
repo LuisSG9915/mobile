@@ -86,6 +86,7 @@ export const locationsApp = new OpenAPIHono<AppEnv>()
       eq(media.userId, user.id),
       eq(media.status, "ready"),
       isNull(media.deletedAt),
+      eq(media.isPrivate, false),
       isNotNull(media.latitude),
       isNotNull(media.longitude),
     ];
@@ -186,6 +187,7 @@ export const locationsApp = new OpenAPIHono<AppEnv>()
             WHERE user_id = ${user.id}
               AND status = 'ready'
               AND deleted_at IS NULL
+              AND is_private = 0
               AND city IS NOT NULL
             GROUP BY city, country
             HAVING (count(*) < ${cur.c})
@@ -205,6 +207,7 @@ export const locationsApp = new OpenAPIHono<AppEnv>()
             WHERE user_id = ${user.id}
               AND status = 'ready'
               AND deleted_at IS NULL
+              AND is_private = 0
               AND city IS NOT NULL
             GROUP BY city, country
             ORDER BY count(*) DESC, city ASC, country ASC
@@ -264,6 +267,7 @@ export const locationsApp = new OpenAPIHono<AppEnv>()
           eq(media.userId, user.id),
           eq(media.status, "ready"),
           isNull(media.deletedAt),
+          eq(media.isPrivate, false),
           isNotNull(media.latitude),
           isNotNull(media.longitude),
           isNull(media.locationName),

@@ -210,6 +210,24 @@ export const trashResponseSchema = z.object({
   nextCursor: z.string().nullable(),
 });
 
+export const privateMediaResponseSchema = z.object({
+  items: z.array(timelineItemSchema),
+  nextCursor: z.string().nullable(),
+});
+
+/** Tope por petición: cada id ocupa un parámetro y D1 admite 100 por consulta. */
+export const SET_PRIVATE_MAX_IDS = 80;
+
+export const setPrivateSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(SET_PRIVATE_MAX_IDS),
+  isPrivate: z.boolean(),
+});
+
+export const setPrivateResponseSchema = z.object({
+  ok: z.literal(true),
+  updated: z.number(),
+});
+
 export const emptyTrashResponseSchema = z.object({
   ok: z.literal(true),
   deletedCount: z.number(),
@@ -705,6 +723,8 @@ export type MemoriesResponse = z.infer<typeof memoriesResponseSchema>;
 export type FavoriteResponse = z.infer<typeof favoriteResponseSchema>;
 export type TrashItem = z.infer<typeof trashItemSchema>;
 export type TrashResponse = z.infer<typeof trashResponseSchema>;
+export type PrivateMediaResponse = z.infer<typeof privateMediaResponseSchema>;
+export type SetPrivateResponse = z.infer<typeof setPrivateResponseSchema>;
 export type EmptyTrashResponse = z.infer<typeof emptyTrashResponseSchema>;
 export type MediaDetail = z.infer<typeof mediaDetailSchema>;
 export type UpdateMediaInput = z.infer<typeof updateMediaSchema>;

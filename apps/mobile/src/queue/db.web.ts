@@ -609,6 +609,29 @@ export function getLocalAssetIdsByRemoteIds(remoteIds: string[]): Map<string, st
   return map;
 }
 
+/** Todas las copias locales de esos remotos: una misma foto puede estar en varios álbumes. */
+export function getAllLocalCopies(remoteIds: string[]): string[] {
+  const wanted = new Set(remoteIds);
+  return [...queue.values()]
+    .filter(
+      (r) =>
+        r.remote_id && wanted.has(r.remote_id) && (r.state === "done" || r.state === "duplicate"),
+    )
+    .map((r) => r.asset_id);
+}
+
+/** Id remoto de cada archivo local ya respaldado. */
+export function getRemoteIdsByAssetIds(assetIds: string[]): Map<string, string> {
+  const wanted = new Set(assetIds);
+  const map = new Map<string, string>();
+  for (const r of queue.values()) {
+    if (r.remote_id && wanted.has(r.asset_id) && (r.state === "done" || r.state === "duplicate")) {
+      map.set(r.asset_id, r.remote_id);
+    }
+  }
+  return map;
+}
+
 export type RemoteMatch = { assetId: string; remoteId: string; sha256: string };
 
 /**
@@ -658,13 +681,17 @@ export async function removeQueueItems(assetIds: string[]): Promise<void> {
 /**
  * Poda los elementos de la cola que no pertenezcan al conjunto de asset_ids permitidos (paridad con db.ts).
  */
-export async function pruneQueueExcept(allowedAssetIds: Set<string>): Promise<void> {
+export async function pruneQueueExcept(
+  allowedAssetIds: Set<string>,
+  opts: { keepSynced?: boolean } = {},
+): Promise<void> {
   const ctx = store.getActiveContext();
   if (!ctx) return;
   await mutation(async (c) => {
     const toDelete: string[] = [];
-    for (const id of queue.keys()) {
-      if (!allowedAssetIds.has(id)) {
+    for (const [id, item] of queue) {
+      const synced = item.state === "done" || item.state === "duplicate";
+      if (!allowedAssetIds.has(id) && !(opts.keepSynced && synced)) {
         toDelete.push(id);
       }
     }

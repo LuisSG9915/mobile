@@ -19,10 +19,12 @@ export function DockButton({
       hitSlop={10}
       accessibilityLabel={label}
       accessibilityRole="button"
-      className={`items-center justify-center w-11 h-11 ${disabled ? "opacity-50" : ""}`}
+      className={`items-center justify-center min-w-11 h-11 ${disabled ? "opacity-50" : ""}`}
     >
       {icon}
-      <Text className="text-[9px] text-white/80 mt-0.5">{label}</Text>
+      <Text className="text-[9px] text-white/80 mt-0.5" numberOfLines={1}>
+        {label}
+      </Text>
     </Pressable>
   );
 }

@@ -24,6 +24,8 @@ import {
   ActivityIndicator,
   Alert,
   type AlertButton,
+  AppState,
+  BackHandler,
   FlatList,
   Linking,
   Modal,
@@ -37,6 +39,7 @@ import {
   View,
 } from "react-native";
 import Animated, {
+  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -55,15 +58,23 @@ import { hapticLight } from "../../lib/haptics";
 import { invalidateMediaLifecycleQueries } from "../../lib/query-client";
 import { saveDownload } from "../../lib/save-download";
 import { useSettings } from "../../lib/store";
+import { NEUTRAL_THUMBHASH, thumbhashPlaceholder } from "../../lib/thumbhash-placeholder";
 import { type AlbumFilter, useHybridGallery } from "../../lib/use-hybrid-gallery";
 import { toUserMessage } from "../../lib/user-message";
 import { playableVideoUri } from "../../lib/video-source";
+import { takeViewerOrigin } from "../../lib/viewer-origin";
+import { fittedRect, type ViewerRect } from "../../lib/viewer-physics";
+import { photosOfPerson } from "../../people/queries";
+import { usePeople } from "../../people/state";
+import { getRemoteIdsByAssetIds } from "../../queue/db";
 import { Button, PhotoEditorModal, ShareMediaModal } from "../../ui";
 import { AddToAlbumModal } from "../../ui/AddToAlbumModal";
 import { DockButton } from "../../ui/DockButton";
+import { HeroTransition } from "../../ui/HeroTransition";
 import { InfoRow } from "../../ui/InfoRow";
 import { MediaPage } from "../../ui/MediaPage";
-import { VideoPage } from "../../ui/VideoPage";
+import type { DismissFrame } from "../../ui/use-swipe-dismiss";
+import { DOCK_CLEARANCE, VideoPage } from "../../ui/VideoPage";
 import type { CarouselItem } from "../../ui/viewer-types";
 import { WebImageViewer } from "../../ui/WebImageViewer";
 import { WebVideoPlayer } from "../../ui/WebVideoPlayer";
@@ -86,6 +97,10 @@ export default function MediaViewer() {
     height?: string;
     durationMs?: string;
     thumbhash?: string;
+    /** Abierto desde una persona: el carrusel son sus fotos. */
+    personId?: string;
+    /** Abierto desde la carpeta privada. */
+    private?: string;
   }>();
   const id = params.id;
   const isWeb = Platform.OS === "web";
@@ -100,9 +115,17 @@ export default function MediaViewer() {
   const [immersive, setImmersive] = useState(false);
   // Zoom activo en la página visible: el carrusel se bloquea para no robar el paneo.
   const [zoomed, setZoomed] = useState(false);
-  const backdropOpacity = useSharedValue(1);
-  const barsOpacity = useSharedValue(1);
-  const chromeVisible = !immersive && !editorOpen && !shareOpen && !addToAlbumOpen;
+  const backdropOpacity = useSharedValue(isWeb ? 1 : 0);
+  const barsOpacity = useSharedValue(isWeb ? 1 : 0);
+  const contentOpacity = useSharedValue(isWeb ? 1 : 0);
+  // Entrada y salida: la miniatura de la cuadrícula crece hasta la foto y vuelve a su celda.
+  const [origin] = useState(() => (isWeb ? null : takeViewerOrigin(params.photoKey)));
+  const [phase, setPhase] = useState<"opening" | "open" | "closing">(origin ? "opening" : "open");
+  const [viewport, setViewport] = useState<ViewerRect | null>(null);
+  const [closingFrom, setClosingFrom] = useState<ViewerRect | null>(null);
+  const contentRef = useRef<View>(null);
+  const chromeVisible =
+    phase === "open" && !immersive && !editorOpen && !shareOpen && !addToAlbumOpen;
 
   useEffect(() => {
     barsOpacity.value = withTiming(chromeVisible ? 1 : 0, { duration: 180 });
@@ -111,6 +134,18 @@ export default function MediaViewer() {
   const backdropStyle = useAnimatedStyle(() => ({
     backgroundColor: `rgba(0, 0, 0, ${backdropOpacity.value})`,
   }));
+  const contentStyle = useAnimatedStyle(() => ({ opacity: contentOpacity.value }));
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: animación de entrada, una sola vez
+  useEffect(() => {
+    if (isWeb) return;
+    backdropOpacity.value = withTiming(1, { duration: 220 });
+    if (!origin) contentOpacity.value = withTiming(1, { duration: 180 });
+  }, []);
+  const onHeroOpened = useCallback(() => {
+    contentOpacity.value = 1;
+    setPhase("open");
+  }, [contentOpacity]);
   const barsStyle = useAnimatedStyle(() => ({ opacity: barsOpacity.value }));
 
   // El carrusel respeta el filtro activo de la galería (favoritos incluidos) o el álbum si viene de uno.
@@ -141,7 +176,40 @@ export default function MediaViewer() {
     staleTime: 60_000,
   });
 
+  // Cambia con la base de caras: por eso figura en las dependencias.
+  const peopleTick = usePeople((s) => s.tick);
+  const personItems = useMemo<CarouselItem[] | null>(() => {
+    if (!params.personId) return null;
+    const rows = photosOfPerson(Number(params.personId));
+    const remoteIds = getRemoteIdsByAssetIds(rows.map((r) => r.assetId));
+    return rows.map((r) => {
+      const remoteId = remoteIds.get(r.assetId) ?? null;
+      return {
+        id: remoteId ?? `l-${r.assetId}`,
+        key: `l-${r.assetId}`,
+        originalUrl: r.uri,
+        thumbUrl: r.uri,
+        thumbhash: NEUTRAL_THUMBHASH,
+        mediaType: "photo" as const,
+        width: r.width,
+        height: r.height,
+        durationMs: null,
+        takenAt: r.takenAt,
+        dateGroup: new Date(r.takenAt).toISOString().slice(0, 10),
+        city: null,
+        isFavorite: false,
+        isScreenshot: false,
+        isDocument: false,
+        syncStatus: remoteId ? ("SYNCED" as const) : ("LOCAL_ONLY" as const),
+        localUri: r.uri,
+        remoteId,
+        assetId: r.assetId,
+      };
+    });
+  }, [params.personId, peopleTick]);
+
   const items = useMemo<CarouselItem[]>(() => {
+    if (personItems) return personItems;
     if (photos.length > 0) {
       return photos.map((p) => ({
         id: p.remoteId ?? p.key,
@@ -184,7 +252,7 @@ export default function MediaViewer() {
       remoteId: it.id,
       assetId: null,
     }));
-  }, [photos, params.albumId, albumDetailQuery.data, timeline.data]);
+  }, [personItems, photos, params.albumId, albumDetailQuery.data, timeline.data]);
 
   // Carrusel solo cuando el timeline/galería ya resolvió y contiene el id pedido
   // Primero la `key` exacta de la celda tocada (única); el id/remoteId puede repetirse entre copias.
@@ -232,6 +300,63 @@ export default function MediaViewer() {
       ? items[activeIndex]
       : null;
   const activeId = activeItem?.id ?? id;
+
+  const closingRef = useRef(false);
+  const activeKey = activeItem?.key ?? params.photoKey;
+  const heroSize = {
+    width: activeItem?.width ?? (Number(params.width) || 0),
+    height: activeItem?.height ?? (Number(params.height) || 0),
+  };
+  const heroIsVideo = (activeItem?.mediaType ?? params.mediaType) === "video";
+  const heroViewport = (): ViewerRect | null =>
+    viewport && heroIsVideo
+      ? {
+          ...viewport,
+          height: viewport.height - Math.max(insets.bottom, 16) - DOCK_CLEARANCE,
+        }
+      : viewport;
+
+  const openRect = heroViewport();
+
+  const closeRef = useRef<(frame?: DismissFrame) => void>(() => {});
+  closeRef.current = (frame) => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    if (isWeb) {
+      router.back();
+      return;
+    }
+    const area = heroViewport();
+    setPhase("closing");
+    backdropOpacity.value = withTiming(0, { duration: 220 });
+    // Solo vuelve a la celda si sigue siendo la misma foto; tras deslizar a otra, se desvanece.
+    if (origin && area && activeKey === origin.key) {
+      contentOpacity.value = 0;
+      setClosingFrom(fittedRect(area, heroSize.width, heroSize.height, frame));
+      return;
+    }
+    const goBack = () => router.back();
+    contentOpacity.value = withTiming(0, { duration: 180 }, () => runOnJS(goBack)());
+  };
+  const close = useCallback((frame?: DismissFrame) => closeRef.current(frame), []);
+
+  useEffect(() => {
+    if (params.private !== "1") return;
+    // La carpeta se bloquea al salir de la app: el visor no puede quedarse abierto encima.
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "background") router.back();
+    });
+    return () => sub.remove();
+  }, [params.private]);
+
+  useEffect(() => {
+    if (isWeb) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      closeRef.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, [isWeb]);
 
   const activeRemoteId =
     activeItem?.remoteId ??
@@ -303,28 +428,31 @@ export default function MediaViewer() {
   });
 
   const localMedia = useMemo(() => {
-    if (!params.localUri) return null;
-    const uri = params.localUri;
-    const ext =
-      uri.split(".").pop()?.toLowerCase() || (params.mediaType === "video" ? "mp4" : "jpg");
+    // Tras deslizar, los datos son los de la foto visible y no los de la que se abrió.
+    const uri = activeItem ? activeItem.localUri : params.localUri;
+    if (!uri) return null;
+    const mediaType = activeItem?.mediaType ?? params.mediaType ?? "photo";
+    const durationMs = activeItem ? activeItem.durationMs : Number(params.durationMs) || null;
+    const takenAt = activeItem?.takenAt ?? (Number(params.takenAt) || Date.now());
+    const ext = uri.split(".").pop()?.toLowerCase() || (mediaType === "video" ? "mp4" : "jpg");
     return {
-      id: id ?? "local",
+      id: activeItem?.id ?? id ?? "local",
       originalUrl: uri,
       thumbUrl: uri,
-      thumbhash: params.thumbhash || "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
-      mediaType: (params.mediaType as "photo" | "video") || "photo",
-      width: Number(params.width) || 1920,
-      height: Number(params.height) || 1080,
-      durationMs: params.durationMs ? Number(params.durationMs) : null,
-      takenAt: Number(params.takenAt) || Date.now(),
-      createdAt: Number(params.takenAt) || Date.now(),
+      thumbhash: activeItem?.thumbhash || params.thumbhash || "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+      mediaType,
+      width: activeItem?.width || Number(params.width) || 1920,
+      height: activeItem?.height || Number(params.height) || 1080,
+      durationMs,
+      takenAt,
+      createdAt: takenAt,
       fileSize: 0,
       ext,
-      mimeType: params.mediaType === "video" ? "video/mp4" : "image/jpeg",
+      mimeType: mediaType === "video" ? "video/mp4" : "image/jpeg",
       isFavorite: false,
       caption: null,
       tags: [] as string[],
-      syncStatus: params.syncStatus || "LOCAL_ONLY",
+      syncStatus: activeItem?.syncStatus ?? params.syncStatus ?? "LOCAL_ONLY",
       cameraModel: null,
       cameraMake: null,
       lensModel: null,
@@ -337,7 +465,7 @@ export default function MediaViewer() {
       locationName: null,
       previewUrl: null as string | null,
     };
-  }, [params, id]);
+  }, [params, id, activeItem]);
 
   const d =
     (isLocalItem ? localMedia : null) ??
@@ -486,7 +614,7 @@ export default function MediaViewer() {
             }),
         },
       });
-      router.back();
+      close();
     },
   });
 
@@ -514,7 +642,7 @@ export default function MediaViewer() {
           const ok = await deleteLocalAsset(targetAssetId);
           if (ok) {
             toast.success(t.viewer.deleteLocalDeviceDone);
-            router.back();
+            close();
           } else {
             toast.error(t.viewer.deleteLocalDeviceError);
           }
@@ -624,7 +752,7 @@ export default function MediaViewer() {
           return idx < items.length - 1 ? idx + 1 : idx;
         });
       } else if (e.key === "Escape") {
-        router.back();
+        close();
       } else if (e.key === " ") {
         if (isVideo) {
           e.preventDefault();
@@ -668,7 +796,6 @@ export default function MediaViewer() {
   ]);
 
   const showSpinner = detail.isPending && !carousel && !isPureLocal;
-  const onDismiss = () => router.back();
 
   const heartScale = useSharedValue(0);
   const heartOpacity = useSharedValue(0);
@@ -688,13 +815,13 @@ export default function MediaViewer() {
     heartOpacity.value = withDelay(400, withTiming(0, { duration: 250 }));
   };
 
-  const handleDoubleTap = useCallback(() => {
-    hapticLight();
-    triggerHeartAnimation();
-    if (!isFav && !isLocalItem) {
-      fav.mutate(activeId);
+  const onFavoritePress = () => {
+    if (!isFav) {
+      hapticLight();
+      triggerHeartAnimation();
     }
-  }, [isFav, isLocalItem, fav, activeId]);
+    fav.mutate(activeId);
+  };
 
   const handleSingleTap = useCallback(() => {
     setImmersive((v) => !v);
@@ -707,8 +834,7 @@ export default function MediaViewer() {
           item={item}
           active={index === activeIndex}
           near={Math.abs(index - activeIndex) <= 1}
-          onDismiss={onDismiss}
-          onDoubleTap={handleDoubleTap}
+          onDismiss={close}
           onSingleTap={handleSingleTap}
           onZoomChange={index === activeIndex ? setZoomed : undefined}
           backdropOpacity={backdropOpacity}
@@ -716,16 +842,7 @@ export default function MediaViewer() {
         />
       </View>
     ),
-    [
-      width,
-      activeIndex,
-      onDismiss,
-      handleDoubleTap,
-      handleSingleTap,
-      setZoomed,
-      backdropOpacity,
-      onDownload,
-    ],
+    [width, activeIndex, close, handleSingleTap, setZoomed, backdropOpacity, onDownload],
   );
 
   const contextLocation = activeItem?.city ?? detail.data?.city ?? d?.locationName ?? null;
@@ -739,7 +856,7 @@ export default function MediaViewer() {
       <Animated.View style={barsStyle} pointerEvents={chromeVisible ? "auto" : "none"}>
         <View className="flex-row items-center justify-between px-4 py-2 z-10">
           <View className="flex-row items-center gap-3">
-            <Pressable onPress={() => router.back()} accessibilityLabel="cerrar" hitSlop={12}>
+            <Pressable onPress={() => close()} accessibilityLabel="Cerrar" hitSlop={12}>
               <X color="#fff" size={20} />
             </Pressable>
             {items.length > 0 ? (
@@ -753,7 +870,7 @@ export default function MediaViewer() {
           <View className="flex-row items-center gap-5">
             {activeRemoteId ? (
               <Pressable
-                onPress={() => fav.mutate(activeId)}
+                onPress={onFavoritePress}
                 disabled={fav.isPending}
                 accessibilityLabel={t.viewer.favorite}
                 hitSlop={12}
@@ -788,8 +905,23 @@ export default function MediaViewer() {
         </View>
       </Animated.View>
 
-      <View className="flex-1">
-        {/* Corazón animado para gesto de doble toque */}
+      <Animated.View
+        style={[{ flex: 1 }, contentStyle]}
+        pointerEvents={phase === "open" ? "auto" : "none"}
+      >
+        {/* Mide la zona de la foto en coordenadas de ventana, las mismas que la celda. */}
+        <View
+          ref={contentRef}
+          collapsable={false}
+          pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+          onLayout={() =>
+            contentRef.current?.measureInWindow((x, y, w, h) =>
+              setViewport({ x, y, width: w, height: h }),
+            )
+          }
+        />
+        {/* Corazón animado al marcar favorita */}
         <Animated.View
           pointerEvents="none"
           style={[
@@ -837,7 +969,7 @@ export default function MediaViewer() {
                   {currentThumbUrl ? (
                     <Image
                       source={{ uri: currentThumbUrl }}
-                      placeholder={currentThumbhash ? { thumbhash: currentThumbhash } : undefined}
+                      placeholder={thumbhashPlaceholder(currentThumbhash)}
                       style={{
                         maxWidth: "100%",
                         maxHeight: "85%",
@@ -925,13 +1057,31 @@ export default function MediaViewer() {
             originalUri={d.originalUrl}
             thumbhash={d.thumbhash}
             active
-            onDismiss={onDismiss}
-            onDoubleTap={handleDoubleTap}
+            onDismiss={close}
+            imageWidth={d.width}
+            imageHeight={d.height}
             onSingleTap={() => setImmersive((v) => !v)}
             backdropOpacity={backdropOpacity}
           />
         )}
-      </View>
+      </Animated.View>
+
+      {origin && phase === "opening" ? (
+        <HeroTransition
+          source={origin.source}
+          from={origin.rect}
+          to={openRect && fittedRect(openRect, heroSize.width, heroSize.height)}
+          onDone={onHeroOpened}
+        />
+      ) : null}
+      {origin && closingFrom ? (
+        <HeroTransition
+          source={origin.source}
+          from={closingFrom}
+          to={origin.rect}
+          onDone={() => router.back()}
+        />
+      ) : null}
 
       <Animated.View
         style={[

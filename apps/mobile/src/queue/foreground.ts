@@ -9,12 +9,16 @@ import type { SyncProgressState } from "./types";
  * (`apps/mobile/modules/upload-foreground`).
  */
 
-export type ForegroundAction = "pause_requested" | "timeout_reached";
+/** `stop_requested`: WorkManager reclama la ventana del respaldo sin Activity. */
+export type ForegroundAction = "pause_requested" | "timeout_reached" | "stop_requested";
 
 export interface UploadForegroundNativeModule {
   start(title: string, body: string): Promise<boolean>;
   update(title: string, body: string, progress?: number, total?: number): Promise<boolean>;
   stop(): Promise<boolean>;
+  scheduleBackup?(wifiOnly: boolean): Promise<boolean>;
+  cancelBackup?(): Promise<boolean>;
+  finishBackup?(runId: string, outcome: string): Promise<boolean>;
 }
 
 let cachedModule: UploadForegroundNativeModule | null | undefined;
@@ -63,6 +67,30 @@ export async function stopForegroundUploadService(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Programa en WorkManager la continuación del respaldo sin la app abierta. Devuelve false si el
+ * binario instalado aún no lo trae (o en iOS): el caller usa entonces expo-background-task.
+ */
+export async function scheduleNativeBackup(wifiOnly: boolean): Promise<boolean> {
+  try {
+    return (await getNativeModule()?.scheduleBackup?.(wifiOnly)) ?? false;
+  } catch {
+    return false;
+  }
+}
+
+export async function cancelNativeBackup(): Promise<void> {
+  try {
+    await getNativeModule()?.cancelBackup?.();
+  } catch {}
+}
+
+export async function finishNativeBackup(runId: string, outcome: string): Promise<void> {
+  try {
+    await getNativeModule()?.finishBackup?.(runId, outcome);
+  } catch {}
 }
 
 export function subscribeForegroundActions(

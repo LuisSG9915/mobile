@@ -36,6 +36,7 @@ import { api } from "../../api/client";
 import { t } from "../../i18n/es";
 import { downloadMany } from "../../lib/download-many";
 import { formatDuration } from "../../lib/format";
+import { thumbhashPlaceholder } from "../../lib/thumbhash-placeholder";
 import { toUserMessage } from "../../lib/user-message";
 import { Button, EmptyState, ErrorState } from "../../ui";
 
@@ -341,7 +342,7 @@ export default function AlbumDetailScreen() {
             >
               <Image
                 source={{ uri: item.thumbUrl }}
-                placeholder={{ thumbhash: item.thumbhash }}
+                placeholder={thumbhashPlaceholder(item.thumbhash)}
                 style={{ width: "100%", height: "100%" }}
                 contentFit="cover"
                 transition={200}
@@ -544,7 +545,7 @@ export default function AlbumDetailScreen() {
                   >
                     <Image
                       source={{ uri: item.thumbUrl }}
-                      placeholder={{ thumbhash: item.thumbhash }}
+                      placeholder={thumbhashPlaceholder(item.thumbhash)}
                       style={{ width: "100%", height: "100%" }}
                       contentFit="cover"
                     />

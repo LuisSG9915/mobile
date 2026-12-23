@@ -146,3 +146,60 @@ export function shouldLoadFullResolution(
   "worklet";
   return scale >= threshold;
 }
+
+/** Traslación que mantiene bajo los dedos el punto que se empezó a pellizcar. */
+export function pinchTranslation(
+  startTranslate: number,
+  startScale: number,
+  startFocal: number,
+  focal: number,
+  scale: number,
+): number {
+  "worklet";
+  const ratio = scale / Math.max(0.01, startScale);
+  return focal - (startFocal - startTranslate) * ratio;
+}
+
+/** Permite pasarse un poco de los límites de zoom, con resistencia. */
+export function rubberBandScale(scale: number, min = MIN_ZOOM_SCALE, max = MAX_ZOOM_SCALE): number {
+  "worklet";
+  if (scale < min) return min - (min - scale) * 0.35;
+  if (scale > max) return max + (scale - max) * 0.25;
+  return scale;
+}
+
+/** Desplazamiento máximo del paneo en cada eje. */
+export function panLimits(scale: number, dims: ViewerDimensions): PanOffset {
+  "worklet";
+  return clampPanTranslation(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, scale, dims);
+}
+
+export interface ViewerRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Rectángulo que ocupa la imagen ajustada dentro del visor, tras arrastrarla y reducirla. */
+export function fittedRect(
+  viewport: ViewerRect,
+  imageWidth: number,
+  imageHeight: number,
+  frame: { tx: number; ty: number; scale: number } = { tx: 0, ty: 0, scale: 1 },
+): ViewerRect {
+  const vw = Math.max(1, viewport.width);
+  const vh = Math.max(1, viewport.height);
+  // Sin dimensiones conocidas se usa el visor entero: la imagen se recorta sola al llegar.
+  const iw = imageWidth > 0 ? imageWidth : vw;
+  const ih = imageHeight > 0 ? imageHeight : vh;
+  const fit = Math.min(vw / iw, vh / ih) * frame.scale;
+  const width = iw * fit;
+  const height = ih * fit;
+  return {
+    x: viewport.x + (vw - width) / 2 + frame.tx,
+    y: viewport.y + (vh - height) / 2 + frame.ty,
+    width,
+    height,
+  };
+}

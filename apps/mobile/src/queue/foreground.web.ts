@@ -1,6 +1,6 @@
 import type { SyncProgressState } from "./types";
 
-export type ForegroundAction = "pause_requested" | "timeout_reached";
+export type ForegroundAction = "pause_requested" | "timeout_reached" | "stop_requested";
 
 export interface UploadForegroundNativeModule {
   start(title: string, body: string): Promise<boolean>;
@@ -28,3 +28,9 @@ export function stopUploadForeground(): void {}
 export function onUploadForegroundTimeout(_handler: () => void): () => void {
   return () => {};
 }
+
+export async function scheduleNativeBackup(_wifiOnly: boolean): Promise<boolean> {
+  return false;
+}
+export async function cancelNativeBackup(): Promise<void> {}
+export async function finishNativeBackup(_runId: string, _outcome: string): Promise<void> {}

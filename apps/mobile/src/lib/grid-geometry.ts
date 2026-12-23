@@ -127,6 +127,30 @@ export function hitTestPhoto(
   return row && row.type === "photo" ? idx : null;
 }
 
+/** Posición de una foto dentro del contenido de la lista; null si la fila no es una foto. */
+export function photoOffset(
+  geom: GridGeometry,
+  rowIndex: number,
+  cellSize: number,
+): { x: number; y: number } | null {
+  const { lines } = geom;
+  let lo = 0;
+  let hi = lines.length - 1;
+  let found: GridLine | null = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const line = lines[mid];
+    if ((line.kind === "header" ? line.rowIndex : line.firstRow) <= rowIndex) {
+      found = line;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (found?.kind !== "photos") return null;
+  return { x: (rowIndex - found.firstRow) * cellSize, y: found.top };
+}
+
 /** Etiqueta mes-año que muestra el fast-scrubber al saltar a una línea. */
 export function scrubLabel(line: GridLine | null, rows: GalleryRow[]): string {
   if (!line) return "";

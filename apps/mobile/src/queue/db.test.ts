@@ -233,6 +233,22 @@ describe("mutadores async sobre SQLite", () => {
     );
   });
 
+  it("pruneQueueExcept con keepSynced conserva lo ya respaldado", async () => {
+    const db = await importNativeDb();
+    await db.initializeQueue("u1");
+    sqliteDb.getAllSync.mockReturnValueOnce([
+      { asset_id: "hecho", state: "done" },
+      { asset_id: "repetido", state: "duplicate" },
+      { asset_id: "pendiente", state: "queued" },
+    ]);
+    sqliteDb.runSync.mockClear();
+    await db.pruneQueueExcept(new Set(), { keepSynced: true });
+    const deleted = sqliteDb.runSync.mock.calls
+      .filter(([sql]: unknown[]) => String(sql).startsWith("DELETE FROM queue"))
+      .map(([, params]: unknown[]) => (params as string[])[1]);
+    expect(deleted).toEqual(["pendiente"]);
+  });
+
   it("clearQueue elimina todas las filas del usuario", async () => {
     const db = await importNativeDb();
     await db.initializeQueue("u1");

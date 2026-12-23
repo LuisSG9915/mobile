@@ -1,5 +1,6 @@
 import { Image } from "expo-image";
 import { View } from "react-native";
+import { thumbhashPlaceholder } from "../lib/thumbhash-placeholder";
 
 export function WebImageViewer({
   uri,
@@ -25,7 +26,7 @@ export function WebImageViewer({
       {displayUri ? (
         <Image
           source={{ uri: displayUri }}
-          placeholder={thumbhash ? { thumbhash } : undefined}
+          placeholder={thumbhashPlaceholder(thumbhash)}
           style={{
             maxWidth: "100%",
             maxHeight: "85%",

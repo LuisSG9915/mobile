@@ -32,10 +32,12 @@ import type {
   OcrBatchResponse,
   OcrResponse,
   PlacesResponse,
+  PrivateMediaResponse,
   PublicAlbumResponse,
   RecapResponse,
   SearchQuery,
   SearchResponse,
+  SetPrivateResponse,
   ShareAlbumResponse,
   Stats,
   StorageBreakdownResponse,
@@ -267,6 +269,16 @@ export const api = {
   ocrBatch: (): Promise<OcrBatchResponse> =>
     apiFetch("/v1/media/ocr-batch", { method: "POST" }).then((r) => r.json()),
 
+  privateMedia: (params?: { cursor?: string }): Promise<PrivateMediaResponse> =>
+    apiFetch(
+      `/v1/private${params?.cursor ? `?cursor=${encodeURIComponent(params.cursor)}` : ""}`,
+    ).then((r) => r.json()),
+  setPrivate: (body: { ids: string[]; isPrivate: boolean }): Promise<SetPrivateResponse> =>
+    apiFetch("/v1/private", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }).then((r) => r.json()),
   trash: (params?: { cursor?: string; limit?: number }): Promise<TrashResponse> => {
     const q = new URLSearchParams();
     if (params?.cursor) q.set("cursor", params.cursor);

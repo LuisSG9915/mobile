@@ -1,11 +1,13 @@
 import * as MediaLibrary from "expo-media-library/legacy";
 import { api } from "../api/client";
+import { forgetAssets } from "../people/db";
 import {
   getLocalAssetIdByRemoteId,
   getQueueItems,
   hasLocalCopySync,
   removeQueueItems,
 } from "../queue/db";
+import { getMediaAccess } from "../queue/permissions";
 import { useLibraryEvents, useQueueEvents } from "./events";
 
 /**
@@ -94,6 +96,7 @@ export async function deleteLocalAssets(assetIds: string[]): Promise<number> {
   const ok = await MediaLibrary.deleteAssetsAsync(uniqueIds);
   if (!ok) return 0;
   await removeQueueItems(uniqueIds);
+  forgetAssets(uniqueIds);
   useLibraryEvents.getState().emit();
   useQueueEvents.getState().emit();
   return uniqueIds.length;
@@ -128,6 +131,8 @@ export async function freeSyncedSpace(
   olderThanDays?: number,
   verifyIntegrity = true,
 ): Promise<number> {
+  // Con acceso parcial el borrado puede no encontrar los archivos y aun así darse por bueno.
+  if ((await getMediaAccess()) !== "all") return 0;
   const { items } = getSyncedLocal(olderThanDays);
   if (!items.length) return 0;
 

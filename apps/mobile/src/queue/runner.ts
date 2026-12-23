@@ -4,7 +4,7 @@ import { useEffect } from "react";
 import { AppState } from "react-native";
 import { useQueueEvents } from "../lib/events";
 import { useSettings, useSyncProgress } from "../lib/store";
-import { registerBackupTask } from "./background";
+import { cancelBackupTask, registerBackupTask } from "./background";
 import { getLastScanTs, getQueueStats, isBackupPaused, retryFailed, setBackupPaused } from "./db";
 import {
   onUploadForegroundTimeout,
@@ -16,7 +16,7 @@ import {
 } from "./foreground";
 import { describeUploadNotification } from "./notification-text";
 import { cancelQueue, isRunning, processQueue } from "./processor";
-import { scanLibrary } from "./scanner";
+import { needsRecoveryScan, scanLibrary } from "./scanner";
 
 export type BackupPassOptions = { forceScan?: boolean; incrementalWindowMs?: number };
 
@@ -43,10 +43,14 @@ export async function runBackupPass(opts: BackupPassOptions = {}): Promise<void>
   // ya pendiente) evita que el SO congele la pasada antes de que exista el
   // servicio; processQueue lo reutiliza y lo para al terminar.
   if (getQueueStats().pending > 0 && !isBackupPaused()) startUploadForeground();
+  // Si el sistema mata el proceso a mitad de la pasada, WorkManager retoma la cola.
+  void registerBackupTask().catch(() => {});
   if (
     opts.forceScan ||
     opts.incrementalWindowMs !== undefined ||
-    Date.now() - getLastScanTs() > SCAN_MIN_INTERVAL_MS
+    Date.now() - getLastScanTs() > SCAN_MIN_INTERVAL_MS ||
+    // Acaba de recuperarse el acceso completo a las fotos: no esperar a la cadencia.
+    (await needsRecoveryScan())
   ) {
     await scanLibrary({
       forceScan: opts.forceScan,
@@ -152,20 +156,20 @@ export function useBackupRunner(enabled: boolean) {
     const cleanupAutoResume = initNetworkAutoResume();
 
     /**
-     * Android 15+ agotó el cupo de 6 h del FGS `dataSync`: la subida en
-     * segundo plano ya no puede continuar. Se pausa de forma visible en vez de
-     * dejar la cola en un estado que el SO va a matar sin explicación.
+     * Android 15+ agotó el cupo de 6 h del FGS `dataSync`. Se suelta la pasada y sigue
+     * WorkManager por ventanas; no se pausa el respaldo, que solo reanudaría el usuario.
      */
     const unsubscribeTimeout = onUploadForegroundTimeout(() => {
       stopUploadForeground();
-      setBackupPaused(true);
       cancelQueue();
+      void registerBackupTask().catch(() => {});
       useQueueEvents.getState().emit();
     });
 
     const unsubscribePause = subscribeForegroundActions((action) => {
       if (action !== "pause_requested") return;
       stopUploadForeground();
+      void cancelBackupTask();
       setBackupPaused(true);
       cancelQueue();
       useQueueEvents.getState().emit();

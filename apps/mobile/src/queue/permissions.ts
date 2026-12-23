@@ -1,5 +1,11 @@
 import * as MediaLibrary from "expo-media-library/legacy";
 import { PermissionsAndroid, Platform } from "react-native";
+import { type MediaAccess, mediaAccessOf } from "../lib/media-access";
+
+/** Acceso actual a la galería, sin mostrar ningún diálogo. */
+export async function getMediaAccess(): Promise<MediaAccess> {
+  return mediaAccessOf(await MediaLibrary.getPermissionsAsync(false, ["photo", "video"]));
+}
 
 /** Pide acceso a la biblioteca de medios (solo nativo). */
 export async function requestMediaPermissions(): Promise<{ granted: boolean }> {

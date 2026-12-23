@@ -6,6 +6,7 @@ import { ActivityIndicator, AppState, Platform, Text, useColorScheme, View } fro
 import { useSession } from "../../auth/client";
 import { t } from "../../i18n/es";
 import { useQueueEvents } from "../../lib/events";
+import { usePeopleIndexer } from "../../people/indexer";
 import { kvGet, kvSet, setLastScanTs } from "../../queue/db";
 import { useSyncProgressAuto } from "../../queue/progress";
 import { useBackupRunner } from "../../queue/runner";
@@ -18,6 +19,7 @@ export default function TabsLayout() {
   // en nativo fija el dueño (user_id) de la cola SQLite.
   const { ready, error } = useQueueSession();
   useBackupRunner(ready);
+  usePeopleIndexer(ready);
   const { data: session } = useSession();
   const sessionUserId = session?.user?.id;
   // Enlaza con su remoto los archivos restaurados que se encolaron como nuevos (fecha de hoy).

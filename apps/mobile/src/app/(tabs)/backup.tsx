@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import {
   AlertCircle,
@@ -8,21 +9,26 @@ import {
   RotateCcw,
 } from "lucide-react-native";
 import { useMemo, useState } from "react";
-import { Alert, Platform, ScrollView, Switch, Text, View } from "react-native";
+import { Alert, Linking, Platform, ScrollView, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { toast } from "sonner-native";
+import { api } from "../../api/client";
 import { resendVerificationEmail, useSession } from "../../auth/client";
 import { t } from "../../i18n/es";
+import { isHuaweiFamily, resolveBackupStatus } from "../../lib/backup-status";
 import { useQueueEvents, useThrottledQueueTick } from "../../lib/events";
 import { formatBytes, formatDuration, formatRelative } from "../../lib/format";
 import { freeSyncedSpace, getSyncedLocal } from "../../lib/free-space";
 import { useSettings, useSyncProgress } from "../../lib/store";
+import { useMediaAccess } from "../../lib/use-media-access";
 import {
   getFailed,
   getLastScanTs,
   getQueueStats,
   isBackupConfigured,
   isBackupPaused,
+  kvGet,
+  kvSet,
   needsEmailVerification,
   retryFailed,
   setBackupConfigured,
@@ -36,6 +42,11 @@ import { Button, Card, ProgressRing } from "../../ui";
 import { pickAndEnqueue } from "../../web/files";
 
 const isWeb = Platform.OS === "web";
+const BATTERY_GUIDE_KEY = "battery_guide_done";
+
+function androidManufacturer(): string | undefined {
+  return Platform.OS === "android" ? Platform.constants.Manufacturer : undefined;
+}
 
 export default function BackupScreen() {
   // La cola emite ~7 veces por archivo. Throttle en la suscripción: la
@@ -57,7 +68,15 @@ export default function BackupScreen() {
     () => (isWeb ? { assetIds: [], totalBytes: 0 } : getSyncedLocal()),
     [tick],
   );
-  const lastBackup = getLastScanTs();
+  const lastCheck = getLastScanTs();
+  // La última subida la confirma el servidor; escanear el teléfono no es respaldar.
+  const remoteStats = useQuery({ queryKey: ["stats"], queryFn: api.stats });
+  const lastBackup = remoteStats.data?.lastUploadAt;
+  // Mientras se lee el permiso no se afirma nada malo: el aviso aparece al resolverse.
+  const access = useMediaAccess();
+  const [batteryGuide, setBatteryGuide] = useState(
+    () => Platform.OS === "android" && kvGet(BATTERY_GUIDE_KEY) !== "1",
+  );
   const progress = stats.total ? stats.done / stats.total : 0;
   const running = isRunning();
   const paused = isBackupPaused();
@@ -116,19 +135,26 @@ export default function BackupScreen() {
     ]);
   };
 
-  const statusText = paused
-    ? t.backup.paused
-    : noAlbumsSelected
-      ? "Sin álbumes seleccionados para sincronizar"
-      : !running
-        ? stats.pending > 0
-          ? wifiOnly
-            ? t.backup.waitingWifi
-            : t.backup.queued(stats.pending)
-          : t.backup.allDone
-        : stats.pending > 0
-          ? t.backup.uploading(`${stats.pending} pendientes`)
-          : t.backup.allDone;
+  const status = resolveBackupStatus({
+    paused,
+    access: access ?? "all",
+    noAlbumsSelected,
+    running,
+    wifiOnly,
+    pending: stats.pending,
+    failed: stats.failed,
+  });
+  const statusText = {
+    paused: t.backup.paused,
+    no_access: t.backup.noAccessStatus,
+    no_albums: "Sin álbumes seleccionados para sincronizar",
+    uploading: t.backup.uploading(`${stats.pending} pendientes`),
+    waiting_wifi: t.backup.waitingWifi,
+    queued: t.backup.queued(stats.pending),
+    failed: t.backup.failedStatus(stats.failed),
+    limited_access: t.backup.limitedStatus,
+    up_to_date: t.backup.allDone,
+  }[status];
 
   return (
     <SafeAreaView className="flex-1 bg-neutral-50 dark:bg-black" edges={["top"]}>
@@ -163,13 +189,28 @@ export default function BackupScreen() {
           </Card>
         ) : null}
 
+        {access === "limited" || access === "none" ? (
+          <Card className="gap-3 border border-amber-300/60 dark:border-amber-700/60">
+            <View className="flex-row items-center gap-2">
+              <AlertCircle size={16} color="#d97706" />
+              <Text className="flex-1 text-base font-semibold text-neutral-900 dark:text-white">
+                {access === "none" ? t.backup.accessNoneTitle : t.backup.accessLimitedTitle}
+              </Text>
+            </View>
+            <Text className="text-sm text-neutral-500">
+              {access === "none" ? t.backup.accessNoneBody : t.backup.accessLimitedBody}
+            </Text>
+            <Button label={t.backup.openSettings} onPress={() => void Linking.openSettings()} />
+          </Card>
+        ) : null}
+
         <Card className="items-center gap-4 py-6">
-          <ProgressRing progress={progress} />
+          {access === "limited" || access === "none" ? null : <ProgressRing progress={progress} />}
           <Text className="text-lg font-semibold text-neutral-900 dark:text-white text-center">
             {noAlbumsSelected
               ? "Sin álbumes en respaldo"
               : stats.total === 0
-                ? t.backup.allDone
+                ? "Nada en la cola de respaldo"
                 : t.backup.synced(stats.done, stats.total)}
           </Text>
           <Text className="text-sm text-neutral-500 text-center">{statusText}</Text>
@@ -207,6 +248,11 @@ export default function BackupScreen() {
           {lastBackup ? (
             <Text className="text-xs text-neutral-400">
               {t.backup.lastBackup(formatRelative(lastBackup))}
+            </Text>
+          ) : null}
+          {!isWeb && lastCheck ? (
+            <Text className="text-xs text-neutral-400">
+              {t.backup.lastCheck(formatRelative(lastCheck))}
             </Text>
           ) : null}
           {paused || running || stats.pending > 0 ? (
@@ -252,7 +298,7 @@ export default function BackupScreen() {
                     ? "Se sincroniza todo el carrete del dispositivo"
                     : syncedAlbumIds.length === 0
                       ? "Toca en Configurar para elegir qué álbumes respaldar"
-                      : "Solo los álbumes marcados con flag"}
+                      : "Solo los álbumes que elegiste"}
                 </Text>
               </View>
             </View>
@@ -296,7 +342,42 @@ export default function BackupScreen() {
           </View>
         </Card>
 
-        {syncedLocal.assetIds.length > 0 ? (
+        {batteryGuide ? (
+          <Card className="gap-3">
+            <Text className="text-base font-semibold text-neutral-900 dark:text-white">
+              {t.backup.batteryTitle}
+            </Text>
+            <Text className="text-sm text-neutral-500">
+              {isHuaweiFamily(androidManufacturer())
+                ? t.backup.batteryBodyHuawei
+                : t.backup.batteryBody}
+            </Text>
+            <Button
+              label={t.backup.openSettings}
+              variant="ghost"
+              onPress={() => {
+                // En Huawei/Honor «Inicio de aplicaciones» cuelga de los ajustes generales.
+                if (isHuaweiFamily(androidManufacturer())) {
+                  void Linking.sendIntent("android.settings.SETTINGS").catch(() =>
+                    Linking.openSettings(),
+                  );
+                } else {
+                  void Linking.openSettings();
+                }
+              }}
+            />
+            <Button
+              label={t.backup.batteryDone}
+              variant="ghost"
+              onPress={() => {
+                kvSet(BATTERY_GUIDE_KEY, "1");
+                setBatteryGuide(false);
+              }}
+            />
+          </Card>
+        ) : null}
+
+        {access === "all" && syncedLocal.assetIds.length > 0 ? (
           <Card className="gap-3">
             <View className="flex-row items-center gap-2">
               <HardDrive size={16} color="#4f46e5" />

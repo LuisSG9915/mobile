@@ -292,7 +292,13 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
             .select({ albumId: albumMedia.albumId, media })
             .from(albumMedia)
             .innerJoin(media, eq(albumMedia.mediaId, media.id))
-            .where(and(inArray(albumMedia.albumId, slice), isNull(media.deletedAt)))
+            .where(
+              and(
+                inArray(albumMedia.albumId, slice),
+                isNull(media.deletedAt),
+                eq(media.isPrivate, false),
+              ),
+            )
             .orderBy(desc(albumMedia.addedAt)),
       );
       for (const r of rows) {
@@ -350,7 +356,14 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
         db
           .select({ id: media.id })
           .from(media)
-          .where(and(eq(media.userId, user.id), inArray(media.id, slice), isNull(media.deletedAt))),
+          .where(
+            and(
+              eq(media.userId, user.id),
+              inArray(media.id, slice),
+              isNull(media.deletedAt),
+              eq(media.isPrivate, false),
+            ),
+          ),
       );
       const allowedSet = new Set(userMedia.map((m) => m.id));
       for (const mId of mediaIds) {
@@ -381,7 +394,7 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
       .select({ media })
       .from(albumMedia)
       .innerJoin(media, eq(albumMedia.mediaId, media.id))
-      .where(and(eq(albumMedia.albumId, id), isNull(media.deletedAt)))
+      .where(and(eq(albumMedia.albumId, id), isNull(media.deletedAt), eq(media.isPrivate, false)))
       .orderBy(desc(albumMedia.addedAt));
 
     const itemThumbUrls = await presignGetBatch(
@@ -449,7 +462,11 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
       }
     }
 
-    const conditions = [eq(albumMedia.albumId, id), isNull(media.deletedAt)];
+    const conditions = [
+      eq(albumMedia.albumId, id),
+      isNull(media.deletedAt),
+      eq(media.isPrivate, false),
+    ];
     if (cur) {
       const curCond = or(
         lt(albumMedia.addedAt, cur.t),
@@ -481,7 +498,9 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
       coverItem = await db
         .select()
         .from(media)
-        .where(and(eq(media.id, a.coverMediaId), isNull(media.deletedAt)))
+        .where(
+          and(eq(media.id, a.coverMediaId), isNull(media.deletedAt), eq(media.isPrivate, false)),
+        )
         .get();
     }
     if (!coverItem) {
@@ -489,7 +508,9 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
         .select({ media })
         .from(albumMedia)
         .innerJoin(media, eq(albumMedia.mediaId, media.id))
-        .where(and(eq(albumMedia.albumId, a.id), isNull(media.deletedAt)))
+        .where(
+          and(eq(albumMedia.albumId, a.id), isNull(media.deletedAt), eq(media.isPrivate, false)),
+        )
         .orderBy(desc(albumMedia.addedAt))
         .limit(1)
         .get();
@@ -522,7 +543,7 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
       .select({ count: sql<number>`count(*)` })
       .from(albumMedia)
       .innerJoin(media, eq(albumMedia.mediaId, media.id))
-      .where(and(eq(albumMedia.albumId, id), isNull(media.deletedAt)))
+      .where(and(eq(albumMedia.albumId, id), isNull(media.deletedAt), eq(media.isPrivate, false)))
       .get();
     const mediaCount = Number(totalCountRes?.count ?? 0);
 
@@ -577,7 +598,12 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
           .select({ id: media.id })
           .from(media)
           .where(
-            and(eq(media.id, coverMediaId), eq(media.userId, user.id), isNull(media.deletedAt)),
+            and(
+              eq(media.id, coverMediaId),
+              eq(media.userId, user.id),
+              isNull(media.deletedAt),
+              eq(media.isPrivate, false),
+            ),
           )
           .get();
         if (!owned) {
@@ -601,7 +627,7 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
       .select({ media })
       .from(albumMedia)
       .innerJoin(media, eq(albumMedia.mediaId, media.id))
-      .where(and(eq(albumMedia.albumId, id), isNull(media.deletedAt)))
+      .where(and(eq(albumMedia.albumId, id), isNull(media.deletedAt), eq(media.isPrivate, false)))
       .orderBy(desc(albumMedia.addedAt));
 
     const itemThumbUrls = await presignGetBatch(
@@ -695,7 +721,14 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
       db
         .select({ id: media.id })
         .from(media)
-        .where(and(eq(media.userId, user.id), inArray(media.id, slice), isNull(media.deletedAt))),
+        .where(
+          and(
+            eq(media.userId, user.id),
+            inArray(media.id, slice),
+            isNull(media.deletedAt),
+            eq(media.isPrivate, false),
+          ),
+        ),
     );
 
     const now = Date.now();
@@ -856,7 +889,7 @@ export const albumsApp = new OpenAPIHono<AppEnv>()
       .select({ media })
       .from(albumMedia)
       .innerJoin(media, eq(albumMedia.mediaId, media.id))
-      .where(and(eq(albumMedia.albumId, a.id), isNull(media.deletedAt)))
+      .where(and(eq(albumMedia.albumId, a.id), isNull(media.deletedAt), eq(media.isPrivate, false)))
       .orderBy(desc(albumMedia.addedAt));
 
     if (rows.length > PUBLIC_ALBUM_MAX_ITEMS) {

@@ -21,6 +21,7 @@ import { t } from "../i18n/es";
 import { formatBytes } from "../lib/format";
 import { deleteLocalAssets, freeSyncedSpace, getSyncedLocal } from "../lib/free-space";
 import { invalidateMediaLifecycleQueries } from "../lib/query-client";
+import { thumbhashPlaceholder } from "../lib/thumbhash-placeholder";
 import { toUserMessage } from "../lib/user-message";
 import { getLocalAssetIdsByRemoteIds } from "../queue/db";
 import { Button, EmptyState, ErrorState } from "../ui";
@@ -252,7 +253,7 @@ export default function CleanerScreen() {
                       >
                         <Image
                           source={{ uri: item.thumbUrl }}
-                          placeholder={item.thumbhash ? { thumbhash: item.thumbhash } : undefined}
+                          placeholder={thumbhashPlaceholder(item.thumbhash)}
                           contentFit="cover"
                           style={{ width: "100%", height: "100%" }}
                         />

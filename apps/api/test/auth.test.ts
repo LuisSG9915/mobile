@@ -28,6 +28,32 @@ describe("auth", () => {
     expect(body.user.email).toBe("ana@test.dev");
   });
 
+  it("la sesión dura 90 días y se renueva al usarla", async () => {
+    const { cookie, userId } = await createUser();
+    const db = getDb(env.DB);
+    const DAY = 86_400_000;
+    const remainingDays = async () => {
+      const row = await db.select().from(sessionTable).where(eq(sessionTable.userId, userId)).get();
+      return ((row?.expiresAt.getTime() ?? 0) - Date.now()) / DAY;
+    };
+    expect(await remainingDays()).toBeGreaterThan(89);
+
+    // Sesión creada con la duración anterior: le quedan 3 días.
+    await db
+      .update(sessionTable)
+      .set({ expiresAt: new Date(Date.now() + 3 * DAY) })
+      .where(eq(sessionTable.userId, userId));
+    // Una ruta /v1 no reenvía cookies: no debe gastar la renovación.
+    const stats = await SELF.fetch("http://localhost/v1/stats", authed(cookie));
+    expect(stats.status).toBe(200);
+    expect(await remainingDays()).toBeLessThan(4);
+
+    const res = await SELF.fetch("http://localhost/api/auth/get-session", authed(cookie));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("set-cookie")).toContain("session_token");
+    expect(await remainingDays()).toBeGreaterThan(89);
+  });
+
   it("rutas /v1 sin sesión → 401", async () => {
     const res = await SELF.fetch("http://localhost/v1/timeline");
     expect(res.status).toBe(401);

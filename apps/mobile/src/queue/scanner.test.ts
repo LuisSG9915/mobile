@@ -20,14 +20,20 @@ vi.mock("expo-media-library/legacy", () => ({
 const mockClearQueue = vi.fn();
 const mockPruneQueueExcept = vi.fn();
 const mockCancelQueue = vi.fn();
+const mockRetryFailed = vi.fn();
+const mockKv = new Map<string, string>();
+const ACCESS_KEY = "scan_media_access:anon";
 
 vi.mock("./db", () => ({
   getActiveUserId: () => null,
+  kvGet: (key: string) => mockKv.get(key) ?? null,
+  kvSet: (key: string, value: string) => void mockKv.set(key, value),
   getLastScanTs: () => mockLastScanTs,
   setLastScanTs: (ts: number) => mockSetLastScanTs(ts),
   enqueueAssetsBatch: (batch: unknown[]) => mockEnqueueAssetsBatch(batch),
   clearQueue: () => mockClearQueue(),
-  pruneQueueExcept: (set: Set<string>) => mockPruneQueueExcept(set),
+  retryFailed: () => mockRetryFailed(),
+  pruneQueueExcept: (...args: unknown[]) => mockPruneQueueExcept(...args),
 }));
 
 vi.mock("../restore/link", () => ({ repairRestoredLinks: () => 0 }));
@@ -60,6 +66,8 @@ async function importNativeScanner() {
 describe("scanLibrary (nativo incremental / delta)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockKv.clear();
+    mockKv.set(ACCESS_KEY, "all");
     mockSettings = { includeVideos: true, syncedAlbumIds: null };
     mockLastScanTs = 0;
     mockGetPermissionsAsync.mockResolvedValue({ granted: true });
@@ -242,5 +250,93 @@ describe("scanLibrary (nativo incremental / delta)", () => {
     expect(mockEnqueueAssetsBatch).toHaveBeenLastCalledWith([
       expect.objectContaining({ id: "wa-1", filename: "IMG-20261215-WA0001.jpg" }),
     ]);
+  });
+
+  describe("acceso parcial a fotos", () => {
+    const limited = { granted: true, accessPrivileges: "limited" };
+
+    it("encola lo visible y, al cambiar de álbumes, conserva lo ya respaldado", async () => {
+      mockGetPermissionsAsync.mockResolvedValue(limited);
+      mockSettings = { includeVideos: true, syncedAlbumIds: ["alb-camara"] };
+      mockGetAssetsAsync.mockResolvedValue({
+        assets: [
+          {
+            id: "a1",
+            uri: "file:///a1.jpg",
+            filename: "a1.jpg",
+            mediaType: "photo",
+            creationTime: 1_700_000_000_000,
+          },
+        ],
+        hasNextPage: false,
+      });
+      const { scanLibrary } = await importNativeScanner();
+      const res = await scanLibrary({ forceScan: true });
+
+      expect(res.added).toBe(1);
+      expect(mockPruneQueueExcept).toHaveBeenCalledWith(new Set(["a1"]), { keepSynced: true });
+
+      mockPruneQueueExcept.mockClear();
+      mockGetAssetsAsync.mockClear();
+      await scanLibrary();
+      expect(mockPruneQueueExcept).not.toHaveBeenCalled();
+      // Una foto antigua recién permitida no cabe en la ventana incremental.
+      expect(mockGetAssetsAsync.mock.calls[0][0]).not.toHaveProperty("createdAfter");
+      expect(mockKv.get(ACCESS_KEY)).toBe("limited");
+    });
+
+    it("al recuperar el acceso completo recorre toda la biblioteca una sola vez", async () => {
+      mockLastScanTs = 1_700_000_000_000;
+      mockKv.set(ACCESS_KEY, "limited");
+      mockGetPermissionsAsync.mockResolvedValue({ granted: true, accessPrivileges: "all" });
+      const { scanLibrary, needsRecoveryScan } = await importNativeScanner();
+
+      expect(await needsRecoveryScan()).toBe(true);
+      // La ventana corta del listener de la galería no debe acortar la recuperación.
+      await scanLibrary({ incrementalWindowMs: 60_000 });
+      expect(mockGetAssetsAsync).toHaveBeenCalledTimes(1);
+      expect(mockGetAssetsAsync.mock.calls[0][0]).not.toHaveProperty("createdAfter");
+
+      expect(await needsRecoveryScan()).toBe(false);
+      mockGetAssetsAsync.mockClear();
+      await scanLibrary();
+      // Lo que agotó sus intentos por falta de acceso se reintenta, y solo una vez.
+      expect(mockRetryFailed).toHaveBeenCalledTimes(1);
+      expect(mockGetAssetsAsync.mock.calls[0][0]).toHaveProperty("createdAfter");
+    });
+
+    it("una instalación actualizada (sin acceso guardado) también se recupera", async () => {
+      mockLastScanTs = 1_700_000_000_000;
+      mockKv.clear();
+      const { needsRecoveryScan } = await importNativeScanner();
+      expect(await needsRecoveryScan()).toBe(true);
+    });
+
+    it("dos escaneos simultáneos no repiten el recorrido completo", async () => {
+      mockLastScanTs = 1_700_000_000_000;
+      mockKv.set(ACCESS_KEY, "limited");
+      const { scanLibrary } = await importNativeScanner();
+      await Promise.all([scanLibrary(), scanLibrary()]);
+      const queries = mockGetAssetsAsync.mock.calls.map(([q]) => q);
+      expect("createdAfter" in queries[0]).toBe(false);
+      expect("createdAfter" in queries[1]).toBe(true);
+      expect(mockRetryFailed).toHaveBeenCalledTimes(1);
+    });
+
+    it("si la recuperación falla a medias, se repite en el siguiente escaneo", async () => {
+      mockKv.set(ACCESS_KEY, "limited");
+      mockGetAssetsAsync.mockRejectedValueOnce(new Error("MediaStore"));
+      const { scanLibrary, needsRecoveryScan } = await importNativeScanner();
+      await expect(scanLibrary()).rejects.toThrow("MediaStore");
+      expect(await needsRecoveryScan()).toBe(true);
+    });
+
+    it("con el permiso denegado anota la pérdida de acceso", async () => {
+      mockGetPermissionsAsync.mockResolvedValue({ granted: false });
+      const { scanLibrary } = await importNativeScanner();
+      await scanLibrary();
+      expect(mockKv.get(ACCESS_KEY)).toBe("none");
+      expect(mockSetLastScanTs).not.toHaveBeenCalled();
+    });
   });
 });

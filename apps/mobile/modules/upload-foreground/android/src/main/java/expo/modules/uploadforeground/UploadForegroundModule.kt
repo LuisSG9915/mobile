@@ -159,6 +159,23 @@ class UploadForegroundModule : Module() {
       }.getOrDefault(false)
     }
 
+    // Respaldo sin Activity (WorkManager). Ver BackupWorker.
+    AsyncFunction("scheduleBackup") { wifiOnly: Boolean ->
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      BackupScheduler.schedule(context.applicationContext, wifiOnly)
+      true
+    }
+
+    AsyncFunction("cancelBackup") {
+      val context = appContext.reactContext ?: return@AsyncFunction false
+      BackupScheduler.cancel(context.applicationContext)
+      true
+    }
+
+    AsyncFunction("finishBackup") { runId: String, outcome: String ->
+      BackupWorker.finish(runId, outcome)
+    }
+
     AsyncFunction("isRunning") {
       started
     }

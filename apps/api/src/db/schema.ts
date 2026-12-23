@@ -97,6 +97,8 @@ export const media = sqliteTable(
       .default("pending"),
     // Favorito del usuario: conmuta vía POST /media/{id}/favorite.
     isFavorite: integer("is_favorite", { mode: "boolean" }).notNull().default(false),
+    // Carpeta privada: solo aparece en GET /private; nunca en timeline, búsqueda, álbumes ni shares.
+    isPrivate: integer("is_private", { mode: "boolean" }).notNull().default(false),
     // Pie de foto / notas / descripción para búsqueda y detalle
     caption: text("caption"),
     // Etiquetas de usuario en formato JSON array (ej. '["viaje","playa"]')

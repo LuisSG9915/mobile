@@ -3,3 +3,5 @@
 export const BACKUP_TASK = "photos-backup-sync";
 
 export async function registerBackupTask(): Promise<void> {}
+
+export async function cancelBackupTask(): Promise<void> {}

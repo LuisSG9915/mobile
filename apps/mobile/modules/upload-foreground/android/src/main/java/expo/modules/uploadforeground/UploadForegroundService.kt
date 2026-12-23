@@ -36,6 +36,33 @@ class UploadForegroundService : Service() {
     private const val WAKELOCK_TIMEOUT_MS = 20 * 60 * 1000L // 20 min renovables
 
     var onServiceEvent: ((event: String) -> Unit)? = null
+
+    fun ensureChannel(context: Context) {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+      val channel = NotificationChannel(
+        CHANNEL_ID,
+        "Respaldo en segundo plano",
+        NotificationManager.IMPORTANCE_LOW
+      ).apply {
+        description = "Muestra el progreso de subida de tus fotos y videos"
+        setShowBadge(false)
+      }
+      val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      nm.createNotificationChannel(channel)
+    }
+
+    /** Aviso del respaldo sin Activity; el progreso detallado es del servicio con la app abierta. */
+    fun workerNotification(context: Context): Notification {
+      ensureChannel(context)
+      return NotificationCompat.Builder(context, CHANNEL_ID)
+        .setContentTitle("Respaldando fotos y videos")
+        .setSmallIcon(android.R.drawable.stat_sys_upload)
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setProgress(0, 0, true)
+        .build()
+    }
   }
 
   private var wakeLock: PowerManager.WakeLock? = null
@@ -203,20 +230,7 @@ class UploadForegroundService : Service() {
     return builder.build()
   }
 
-  private fun createNotificationChannel() {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-      val channel = NotificationChannel(
-        CHANNEL_ID,
-        "Respaldo en segundo plano",
-        NotificationManager.IMPORTANCE_LOW
-      ).apply {
-        description = "Muestra el progreso de subida de tus fotos y videos"
-        setShowBadge(false)
-      }
-      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-      nm.createNotificationChannel(channel)
-    }
-  }
+  private fun createNotificationChannel() = ensureChannel(this)
 
   override fun onDestroy() {
     releaseLocks()

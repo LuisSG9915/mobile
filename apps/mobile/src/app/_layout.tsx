@@ -3,7 +3,7 @@ import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { type ErrorBoundaryProps, Stack } from "expo-router";
 import { useEffect } from "react";
-import { ActivityIndicator, Pressable, Share, Text, View } from "react-native";
+import { ActivityIndicator, Platform, Pressable, Share, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { Toaster, toast } from "sonner-native";
@@ -18,7 +18,6 @@ import {
   setTelemetryUser,
 } from "../lib/telemetry";
 import { registerBackupTask } from "../queue/background";
-import { setBackupPaused } from "../queue/db";
 
 initTelemetry();
 
@@ -51,11 +50,15 @@ function RootNavigator() {
           name="media/[id]"
           options={{
             presentation: "transparentModal",
-            animation: "fade",
+            // En nativo el visor anima su propia entrada y salida desde la miniatura.
+            animation: Platform.OS === "web" ? "fade" : "none",
             contentStyle: { backgroundColor: "transparent" },
           }}
         />
         <Stack.Screen name="trash" options={{ presentation: "modal" }} />
+        <Stack.Screen name="private" />
+        <Stack.Screen name="people/index" />
+        <Stack.Screen name="people/[id]" />
         <Stack.Screen name="storage" />
         <Stack.Screen name="integrity" options={{ presentation: "modal" }} />
         <Stack.Screen name="restore" options={{ presentation: "modal" }} />
@@ -81,7 +84,6 @@ export default function RootLayout() {
     }, 1000);
     let lastToastTs = 0;
     const unsubscribe = onAuthError(() => {
-      setBackupPaused(true);
       const now = Date.now();
       if (now - lastToastTs > 10_000) {
         lastToastTs = now;

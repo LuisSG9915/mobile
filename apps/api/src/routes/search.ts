@@ -74,6 +74,7 @@ export const searchApp = new OpenAPIHono<AppEnv>()
       ? sql`SELECT tag, count(*) as count
             FROM media_tags
             WHERE user_id = ${user.id}
+              AND media_id NOT IN (SELECT id FROM media WHERE user_id = ${user.id} AND is_private = 1)
             GROUP BY tag
             HAVING (count(*) < ${cur.c}) OR (count(*) = ${cur.c} AND tag > ${cur.tag})
             ORDER BY count(*) DESC, tag ASC
@@ -81,6 +82,7 @@ export const searchApp = new OpenAPIHono<AppEnv>()
       : sql`SELECT tag, count(*) as count
             FROM media_tags
             WHERE user_id = ${user.id}
+              AND media_id NOT IN (SELECT id FROM media WHERE user_id = ${user.id} AND is_private = 1)
             GROUP BY tag
             ORDER BY count(*) DESC, tag ASC
             LIMIT ${limit + 1}`;
@@ -126,6 +128,7 @@ export const searchApp = new OpenAPIHono<AppEnv>()
       eq(media.userId, user.id),
       eq(media.status, "ready"),
       isNull(media.deletedAt),
+      eq(media.isPrivate, false),
     ];
 
     if (effectiveFilter === "photos") baseConditions.push(eq(media.mediaType, "photo"));

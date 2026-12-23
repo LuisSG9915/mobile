@@ -36,6 +36,15 @@ const h = vi.hoisted(() => ({
   presignFailStatus: null as number | null,
   cleared: [] as string[],
   assetDuration: 0,
+  /** Assets sin datos en MediaStore: getAssetInfoAsync devuelve null. */
+  missingAssets: new Set<string>(),
+  /** Se ejecuta en cada prefirmado de partes (para simular el paso del tiempo). */
+  onPresign: null as (() => void) | null,
+  artifacts: new Map<string, unknown>(),
+  bumps: 0,
+  accessPrivileges: "all",
+  removed: [] as string[],
+  cancelledUploads: [] as string[],
   multipartInitInputs: [] as Array<Record<string, unknown>>,
 }));
 
@@ -106,14 +115,18 @@ vi.mock("expo-file-system/legacy", () => ({
 }));
 
 vi.mock("expo-media-library/legacy", () => ({
-  getAssetInfoAsync: async (id: string) => ({
-    localUri: `file:///${id}.jpg`,
-    exif: null,
-    location: null,
-    width: 100,
-    height: 100,
-    duration: h.assetDuration,
-  }),
+  getPermissionsAsync: async () => ({ granted: true, accessPrivileges: h.accessPrivileges }),
+  getAssetInfoAsync: async (id: string) =>
+    h.missingAssets.has(id)
+      ? null
+      : {
+          localUri: `file:///${id}.jpg`,
+          exif: null,
+          location: null,
+          width: 100,
+          height: 100,
+          duration: h.assetDuration,
+        },
 }));
 
 vi.mock("expo-network", () => ({
@@ -149,6 +162,9 @@ vi.mock("../api/client", () => {
           original: { url: "https://r2/original", headers: {} },
         };
       },
+      cancelUpload: async (id: string) => {
+        h.cancelledUploads.push(id);
+      },
       completeUpload: async () => {
         h.completeUploadCalls++;
         return {};
@@ -181,6 +197,7 @@ vi.mock("../api/client", () => {
       },
       multipartPresignParts: async ({ partNumbers }: { partNumbers: number[] }) => {
         h.presignCalls.push([...partNumbers]);
+        h.onPresign?.();
         h.partUploadsAtPresign.push(h.partUploads);
         // Solo la primera pasada falla: así se prueba que el reinicio recupera.
         if (h.presignFailStatus !== null && h.presignCalls.length === 1) {
@@ -219,6 +236,16 @@ vi.mock("./progress", () => ({
   publishSyncProgress: () => {},
 }));
 
+vi.mock("./artifacts", () => ({
+  loadArtifacts: (sha: string) => h.artifacts.get(sha) ?? null,
+  saveArtifacts: (sha: string, a: unknown) => {
+    h.artifacts.set(sha, a);
+    return a;
+  },
+  removeArtifacts: (sha: string) => void h.artifacts.delete(sha),
+  purgeStaleArtifacts: () => {},
+}));
+
 vi.mock("./hash", () => ({
   sha256File: async (uri: string) => `sha-${uri}`,
 }));
@@ -248,13 +275,11 @@ vi.mock("./db", () => ({
   }),
   isBackupPaused: () => h.backupPaused,
   recoverInterrupted: async () => {},
-  setState: async (assetId: string, state: QueueState, extra?: { last_error?: string | null }) => {
+  setState: async (assetId: string, state: QueueState, extra?: Partial<QueueItem>) => {
     const item = h.pending.find((i) => i.asset_id === assetId);
     if (item) {
       item.state = state;
-      if (extra?.last_error !== undefined) {
-        item.last_error = extra.last_error;
-      }
+      Object.assign(item, extra);
     }
     if ((state === "done" || state === "duplicate") && !h.finished.includes(assetId)) {
       h.finished.push(assetId);
@@ -269,7 +294,13 @@ vi.mock("./db", () => ({
     h.cleared.push(assetId);
   },
   setItemHash: async () => {},
-  bumpAttempt: async () => {},
+  bumpAttempt: async () => {
+    h.bumps++;
+  },
+  removeQueueItems: async (ids: string[]) => {
+    h.removed.push(...ids);
+    h.pending = h.pending.filter((i) => !ids.includes(i.asset_id));
+  },
   setNextRetryAt: async () => {},
   setBackupPaused: (paused: boolean) => {
     h.backupPaused = paused;
@@ -315,6 +346,13 @@ beforeEach(() => {
   h.queuedWithoutHashCalls = 0;
   h.backupPaused = false;
   h.initUploadFailures.clear();
+  h.missingAssets.clear();
+  h.accessPrivileges = "all";
+  h.onPresign = null;
+  h.artifacts.clear();
+  h.bumps = 0;
+  h.removed = [];
+  h.cancelledUploads = [];
   h.multipartInitFailures.clear();
   h.needsVerification = false;
   h.fileSize = 1000;
@@ -383,6 +421,17 @@ describe("processQueue nativo: concurrencia", () => {
     expect(h.queuedWithoutHashCalls).toBeGreaterThan(0);
   });
 
+  it("informa el motivo por el que terminó la pasada", async () => {
+    const processor = await importNativeProcessor();
+    h.pending = [makeItem("a")];
+    const [own, other] = await Promise.all([processor.processQueue(), processor.processQueue()]);
+    expect([own, other]).toEqual(["drained", "busy"]);
+
+    h.pending = [makeItem("b")];
+    h.backupPaused = true;
+    expect(await processor.processQueue()).toBe("blocked");
+  });
+
   it("no arranca una segunda pasada si ya hay una en curso", async () => {
     h.pending = ["a", "b"].map(makeItem);
     const processor = await importNativeProcessor();
@@ -393,6 +442,37 @@ describe("processQueue nativo: concurrencia", () => {
 
     expect(h.finished).toHaveLength(2);
     expect(new Set(h.finished).size).toBe(2);
+  });
+
+  it("con acceso completo, un archivo borrado del teléfono sale de la cola", async () => {
+    const gone = makeItem("gone");
+    gone.remote_id = "remote-gone";
+    h.pending = [gone, makeItem("normal")];
+    h.missingAssets.add("gone");
+
+    const processor = await importNativeProcessor();
+    await processor.processQueue({ concurrency: 1, skipBatchPrehash: true });
+
+    expect(h.removed).toEqual(["gone"]);
+    expect(h.cancelledUploads).toEqual(["remote-gone"]);
+    expect(h.finished).toContain("normal");
+  });
+
+  it("con acceso parcial, un archivo no visible falla sin reintentos y con motivo legible", async () => {
+    const hidden = makeItem("hidden");
+    h.pending = [hidden, makeItem("normal")];
+    h.missingAssets.add("hidden");
+    h.accessPrivileges = "limited";
+
+    const processor = await importNativeProcessor();
+    await processor.processQueue({ concurrency: 1, skipBatchPrehash: true });
+
+    expect(h.removed).toEqual([]);
+    expect(hidden.state).toBe("failed");
+    expect(hidden.last_error).toBe(
+      "No se pudo leer el archivo en el teléfono: se borró o la app no tiene acceso a él.",
+    );
+    expect(h.finished).toContain("normal");
   });
 
   it("un vídeo > 5 GB (413 file_too_large) se marca como fallido sin pausar el resto de la cola", async () => {
@@ -497,6 +577,48 @@ describe("processQueue nativo: reanudación multipart y sesiones muertas", () =>
     expect(h.partUploads).toBe(2);
     expect(h.multipartCompleteCalls).toBe(1);
     expect(item.state).toBe("done");
+  });
+
+  it("al cerrarse la ventana guarda las partes, no gasta intento y la siguiente termina", async () => {
+    h.fileSize = 14 * 16 * 1024 * 1024; // 14 partes: dos lotes de prefirmado
+    const item = makeItem("video-largo");
+    h.pending = [item];
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      // El tiempo se agota al firmar el segundo lote.
+      h.onPresign = () => {
+        if (h.presignCalls.length === 2) now += 3_600_000;
+      };
+      const processor = await importNativeProcessor();
+      const first = await processor.processQueue({
+        deadlineMs: now + 60_000,
+        skipBatchPrehash: true,
+        resumableWindow: true,
+      });
+
+      expect(first).toBe("more");
+      expect(item.state).toBe("queued");
+      expect(h.bumps).toBe(0);
+      expect(JSON.parse(item.parts ?? "[]")).toHaveLength(12);
+      expect(h.artifacts.size).toBe(1);
+
+      const second = await processor.processQueue({
+        deadlineMs: now + 60_000,
+        skipBatchPrehash: true,
+        resumableWindow: true,
+      });
+      expect(second).toBe("drained");
+      expect(item.state).toBe("done");
+      expect(h.presignCalls.at(-1)).toEqual([13, 14]);
+      // Mismos tamaños en ambas ventanas: el servidor rechaza una reanudación que los cambie.
+      const [a, b] = h.multipartInitInputs;
+      expect(b.thumbSize).toBe(a.thumbSize);
+      expect(b.previewSize).toBe(a.previewSize);
+      expect(h.artifacts.size).toBe(0);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("un 404 en una parte descarta el journal y completa con una sesión nueva", async () => {

@@ -637,6 +637,27 @@ export function getLocalAssetIdsByRemoteIds(remoteIds: string[]): Map<string, st
   return map;
 }
 
+/** Todas las copias locales de esos remotos: una misma foto puede estar en varios álbumes. */
+export function getAllLocalCopies(remoteIds: string[]): string[] {
+  if (!remoteIds.length) return [];
+  return getQueueDb()
+    .getAllSync<{ asset_id: string }>(
+      "SELECT asset_id FROM queue WHERE user_id IS ? AND remote_id IN (SELECT value FROM json_each(?)) AND state IN ('done','duplicate')",
+      [activeUserId, JSON.stringify(remoteIds)],
+    )
+    .map((r) => r.asset_id);
+}
+
+/** Id remoto de cada archivo local ya respaldado. */
+export function getRemoteIdsByAssetIds(assetIds: string[]): Map<string, string> {
+  if (!assetIds.length) return new Map();
+  const rows = getQueueDb().getAllSync<{ asset_id: string; remote_id: string }>(
+    "SELECT asset_id, remote_id FROM queue WHERE user_id IS ? AND asset_id IN (SELECT value FROM json_each(?)) AND remote_id IS NOT NULL AND state IN ('done','duplicate')",
+    [activeUserId, JSON.stringify(assetIds)],
+  );
+  return new Map(rows.map((r) => [r.asset_id, r.remote_id]));
+}
+
 /** En nativo los getters leen SQLite en vivo: refrescar no hace falta. */
 export async function refreshProjection(): Promise<void> {}
 
@@ -697,12 +718,23 @@ export async function removeQueueItems(assetIds: string[]): Promise<void> {
  * Se utiliza al cambiar la selección de álbumes sincronizados para que la cola
  * no conserve fotos de álbumes excluidos.
  */
-export async function pruneQueueExcept(allowedAssetIds: Set<string>): Promise<void> {
+export async function pruneQueueExcept(
+  allowedAssetIds: Set<string>,
+  opts: { keepSynced?: boolean } = {},
+): Promise<void> {
   const db = getQueueDb();
-  const all = db.getAllSync<{ asset_id: string }>("SELECT asset_id FROM queue WHERE user_id IS ?", [
-    activeUserId,
-  ]);
-  const toDelete = all.filter((row) => !allowedAssetIds.has(row.asset_id)).map((r) => r.asset_id);
+  const all = db.getAllSync<{ asset_id: string; state: QueueState }>(
+    "SELECT asset_id, state FROM queue WHERE user_id IS ?",
+    [activeUserId],
+  );
+  // keepSynced: conserva el enlace local↔nube de lo ya respaldado aunque no se haya visto.
+  const toDelete = all
+    .filter(
+      (row) =>
+        !allowedAssetIds.has(row.asset_id) &&
+        !(opts.keepSynced && (row.state === "done" || row.state === "duplicate")),
+    )
+    .map((r) => r.asset_id);
   if (toDelete.length > 0) {
     db.withTransactionSync(() => {
       for (const id of toDelete) {

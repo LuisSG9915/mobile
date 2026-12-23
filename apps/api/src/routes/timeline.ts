@@ -226,6 +226,7 @@ export const timelineApp = new OpenAPIHono<AppEnv>()
       eq(media.userId, user.id),
       eq(media.status, "ready"),
       isNull(media.deletedAt),
+      eq(media.isPrivate, false),
       sql`substr(${media.dateGroup}, 6, 5) = ${targetMMDD}`,
       sql`substr(${media.dateGroup}, 1, 4) < ${currentYear.toString()}`,
     ];
@@ -305,7 +306,14 @@ export const timelineApp = new OpenAPIHono<AppEnv>()
     const months = await db
       .select({ month: monthExpr, count: sql<number>`count(*)` })
       .from(media)
-      .where(and(eq(media.userId, user.id), eq(media.status, "ready"), isNull(media.deletedAt)))
+      .where(
+        and(
+          eq(media.userId, user.id),
+          eq(media.status, "ready"),
+          isNull(media.deletedAt),
+          eq(media.isPrivate, false),
+        ),
+      )
       .groupBy(monthExpr)
       .orderBy(desc(monthExpr));
     return c.json({ months }, 200);
@@ -324,6 +332,7 @@ export const timelineApp = new OpenAPIHono<AppEnv>()
           eq(media.userId, user.id),
           eq(media.status, "ready"),
           isNull(media.deletedAt),
+          eq(media.isPrivate, false),
           or(and(isNotNull(media.latitude), isNotNull(media.longitude)), isNotNull(media.city)),
         ),
       )
@@ -370,7 +379,14 @@ export const timelineApp = new OpenAPIHono<AppEnv>()
     const yearRowsRes = await db
       .select({ year: yearExpr })
       .from(media)
-      .where(and(eq(media.userId, user.id), eq(media.status, "ready"), isNull(media.deletedAt)))
+      .where(
+        and(
+          eq(media.userId, user.id),
+          eq(media.status, "ready"),
+          isNull(media.deletedAt),
+          eq(media.isPrivate, false),
+        ),
+      )
       .groupBy(yearExpr)
       .orderBy(desc(yearExpr));
 
@@ -390,6 +406,7 @@ export const timelineApp = new OpenAPIHono<AppEnv>()
             eq(media.userId, user.id),
             eq(media.status, "ready"),
             isNull(media.deletedAt),
+            eq(media.isPrivate, false),
             gte(media.dateGroup, `${targetYear}-01-01`),
             lte(media.dateGroup, `${targetYear}-12-31`),
           ),
@@ -403,6 +420,7 @@ export const timelineApp = new OpenAPIHono<AppEnv>()
             eq(media.userId, user.id),
             eq(media.status, "ready"),
             isNull(media.deletedAt),
+            eq(media.isPrivate, false),
             or(and(isNotNull(media.latitude), isNotNull(media.longitude)), isNotNull(media.city)),
           ),
         )
@@ -493,6 +511,7 @@ export const timelineApp = new OpenAPIHono<AppEnv>()
       eq(media.userId, user.id),
       eq(media.status, "ready"),
       isNull(media.deletedAt),
+      eq(media.isPrivate, false),
     ];
     if (filter === "photos") conditions.push(eq(media.mediaType, "photo"));
     else if (filter === "videos") conditions.push(eq(media.mediaType, "video"));

@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import type { SharedValue } from "react-native-reanimated";
 import { api } from "../api/client";
+import { MotionPhoto } from "./MotionPhoto";
 import { ThumbPage } from "./ThumbPage";
+import type { DismissFrame } from "./use-swipe-dismiss";
 import { VideoPage } from "./VideoPage";
 import type { CarouselItem } from "./viewer-types";
 import { ZoomableImage } from "./ZoomableImage";
@@ -11,7 +13,6 @@ export function MediaPage({
   active,
   near,
   onDismiss,
-  onDoubleTap,
   onSingleTap,
   onZoomChange,
   backdropOpacity,
@@ -20,8 +21,7 @@ export function MediaPage({
   item: CarouselItem;
   active: boolean;
   near: boolean;
-  onDismiss?: () => void;
-  onDoubleTap?: () => void;
+  onDismiss?: (frame: DismissFrame) => void;
   onSingleTap?: () => void;
   onZoomChange?: (zoomed: boolean) => void;
   backdropOpacity?: SharedValue<number>;
@@ -44,24 +44,41 @@ export function MediaPage({
     const activeVideoUri = originalUrl && !originalUrl.includes("/thumbs/") ? originalUrl : null;
     const resolvedVideoUri = activeVideoUri || previewUrl;
     return active && resolvedVideoUri ? (
-      <VideoPage uri={resolvedVideoUri} previewUri={previewUrl} onDownload={onDownload} />
+      <VideoPage
+        uri={resolvedVideoUri}
+        previewUri={previewUrl}
+        onDownload={onDownload}
+        onDismiss={onDismiss}
+        backdropOpacity={backdropOpacity}
+      />
     ) : (
       <ThumbPage item={item} />
     );
   }
   return originalUrl ? (
-    <ZoomableImage
-      uri={item.localUri || previewUrl || originalUrl}
-      previewUri={previewUrl}
-      originalUri={originalUrl}
-      thumbhash={item.thumbhash}
-      active={active}
-      onDismiss={onDismiss}
-      onDoubleTap={onDoubleTap}
-      onSingleTap={onSingleTap}
-      onZoomChange={onZoomChange}
-      backdropOpacity={backdropOpacity}
-    />
+    <>
+      <ZoomableImage
+        uri={item.localUri || previewUrl || originalUrl}
+        previewUri={previewUrl}
+        originalUri={originalUrl}
+        thumbhash={item.thumbhash}
+        thumbUri={item.thumbUrl}
+        thumbCacheKey={remoteId ? `thumb-${remoteId}` : item.key}
+        imageWidth={item.width}
+        imageHeight={item.height}
+        active={active}
+        onDismiss={onDismiss}
+        onSingleTap={onSingleTap}
+        onZoomChange={onZoomChange}
+        backdropOpacity={backdropOpacity}
+      />
+      <MotionPhoto
+        photoKey={remoteId ?? item.key}
+        localUri={item.localUri ?? null}
+        remoteUrl={detail.data?.originalUrl ?? null}
+        active={active}
+      />
+    </>
   ) : (
     <ThumbPage item={item} />
   );

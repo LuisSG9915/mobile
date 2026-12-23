@@ -28,6 +28,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { api } from "../api/client";
 import { t } from "../i18n/es";
 import { formatBytes, formatDuration } from "../lib/format";
+import { thumbhashPlaceholder } from "../lib/thumbhash-placeholder";
 import { EmptyState } from "../ui";
 
 const SHORT_MONTHS = ["E", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
@@ -76,7 +77,7 @@ function TripCard({ trip }: { trip: TripGroup }) {
         {trip.coverThumbUrl ? (
           <Image
             source={{ uri: trip.coverThumbUrl }}
-            placeholder={trip.coverThumbhash ? { thumbhash: trip.coverThumbhash } : undefined}
+            placeholder={thumbhashPlaceholder(trip.coverThumbhash)}
             contentFit="cover"
             style={{ width: "100%", height: "100%" }}
           />
@@ -358,7 +359,7 @@ export default function RecapScreen() {
                   >
                     <Image
                       source={{ uri: item.thumbUrl }}
-                      placeholder={item.thumbhash ? { thumbhash: item.thumbhash } : undefined}
+                      placeholder={thumbhashPlaceholder(item.thumbhash)}
                       contentFit="cover"
                       style={{ width: "100%", height: "100%" }}
                     />

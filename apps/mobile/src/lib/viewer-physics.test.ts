@@ -3,6 +3,10 @@ import {
   clampPanTranslation,
   computeBackdropOpacity,
   computeDoubleTapZoomTarget,
+  fittedRect,
+  panLimits,
+  pinchTranslation,
+  rubberBandScale,
   shouldDismissOnVerticalSwipe,
   shouldLoadFullResolution,
 } from "./viewer-physics";
@@ -45,5 +49,47 @@ describe("viewer-physics", () => {
     expect(shouldLoadFullResolution(1.5)).toBe(true);
     expect(shouldLoadFullResolution(2.5)).toBe(true);
     expect(computeBackdropOpacity(200, 800)).toBeLessThan(1);
+  });
+});
+
+describe("zoom anclado a los dedos", () => {
+  it("el punto pellizcado se queda bajo los dedos", () => {
+    // Punto de la imagen bajo el foco inicial: (foco - traslación) / escala.
+    const imagePoint = (120 - 30) / 1.5;
+    const next = pinchTranslation(30, 1.5, 120, 140, 3);
+    expect(next + imagePoint * 3).toBeCloseTo(140);
+  });
+
+  it("ofrece resistencia fuera de los límites y no altera el rango normal", () => {
+    expect(rubberBandScale(2)).toBe(2);
+    expect(rubberBandScale(0.5)).toBeGreaterThan(0.5);
+    expect(rubberBandScale(0.5)).toBeLessThan(1);
+    expect(rubberBandScale(9)).toBeLessThan(9);
+    expect(rubberBandScale(9)).toBeGreaterThan(5);
+  });
+
+  it("no deja panear en el eje donde la imagen cabe entera", () => {
+    expect(panLimits(2, sampleDims)).toEqual({ x: 200, y: 0 });
+  });
+});
+
+describe("fittedRect", () => {
+  const viewport = { x: 0, y: 50, width: 400, height: 800 };
+
+  it("centra la imagen ajustada en el visor", () => {
+    expect(fittedRect(viewport, 4000, 3000)).toEqual({ x: 0, y: 300, width: 400, height: 300 });
+  });
+
+  it("sigue a la imagen arrastrada y reducida", () => {
+    expect(fittedRect(viewport, 4000, 3000, { tx: 10, ty: 100, scale: 0.5 })).toEqual({
+      x: 110,
+      y: 475,
+      width: 200,
+      height: 150,
+    });
+  });
+
+  it("sin dimensiones usa el visor completo", () => {
+    expect(fittedRect(viewport, 0, 0)).toEqual(viewport);
   });
 });

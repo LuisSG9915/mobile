@@ -1,61 +1,77 @@
 import { Image } from "expo-image";
-import { useCallback, useEffect, useState } from "react";
-import { useWindowDimensions } from "react-native";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
+  cancelAnimation,
   runOnJS,
   type SharedValue,
   useAnimatedStyle,
   useSharedValue,
-  withSpring,
+  withDecay,
   withTiming,
 } from "react-native-reanimated";
-import { computeSwipeDismissFrame, shouldTriggerSwipeDismiss } from "../lib/viewer-physics";
+import { thumbhashPlaceholder } from "../lib/thumbhash-placeholder";
+import {
+  clampPanTranslation,
+  computeDoubleTapZoomTarget,
+  HIGH_RES_ZOOM_THRESHOLD,
+  MAX_ZOOM_SCALE,
+  MIN_ZOOM_SCALE,
+  panLimits,
+  pinchTranslation,
+  rubberBandScale,
+  type ViewerDimensions,
+} from "../lib/viewer-physics";
+import { type DismissFrame, useSwipeDismiss } from "./use-swipe-dismiss";
 
-const SWIPE_DOWN_THRESHOLD = 110;
+const SETTLE = { duration: 200 };
 
 export function ZoomableImage({
   uri,
   previewUri,
   originalUri,
   thumbhash,
+  thumbUri,
+  thumbCacheKey,
+  imageWidth = 0,
+  imageHeight = 0,
   active,
   onDismiss,
-  onDoubleTap,
   onSingleTap,
   onZoomChange,
-  onDeepZoom,
   backdropOpacity,
 }: {
   uri: string;
   previewUri?: string | null;
   originalUri?: string | null;
   thumbhash: string;
+  /** Miniatura ya cacheada por la cuadrícula: se ve al instante mientras llega la foto. */
+  thumbUri?: string | null;
+  thumbCacheKey?: string;
+  imageWidth?: number;
+  imageHeight?: number;
   active: boolean;
-  onDismiss?: () => void;
-  onDoubleTap?: () => void;
+  onDismiss?: (frame: DismissFrame) => void;
   onSingleTap?: () => void;
   onZoomChange?: (zoomed: boolean) => void;
-  onDeepZoom?: () => void;
   backdropOpacity?: SharedValue<number>;
 }) {
-  const { height } = useWindowDimensions();
+  const window = useWindowDimensions();
   const scale = useSharedValue(1);
-  const saved = useSharedValue(1);
-  const dragScale = useSharedValue(1);
-  const borderRadius = useSharedValue(0);
   const tx = useSharedValue(0);
   const ty = useSharedValue(0);
-  const savedTx = useSharedValue(0);
-  const savedTy = useSharedValue(0);
-  const zoomState = useSharedValue(0);
+  // Estado al empezar cada gesto; el foco es relativo al centro del visor.
+  const start = useSharedValue({ scale: 1, tx: 0, ty: 0, focalX: 0, focalY: 0 });
+  const dims = useSharedValue<ViewerDimensions>({
+    viewportWidth: window.width,
+    viewportHeight: window.height,
+    imageWidth: imageWidth || window.width,
+    imageHeight: imageHeight || window.height,
+  });
+  const zoomState = useSharedValue(false);
   const [isZoomed, setIsZoomed] = useState(false);
   const [deepZoom, setDeepZoom] = useState(false);
-
-  const handleDeepZoom = useCallback(() => {
-    setDeepZoom(true);
-    onDeepZoom?.();
-  }, [onDeepZoom]);
 
   const notifyZoom = useCallback(
     (zoomed: boolean) => {
@@ -64,176 +80,183 @@ export function ZoomableImage({
     },
     [onZoomChange],
   );
-
-  const syncZoom = (zoomed: boolean, deep: boolean) => {
-    "worklet";
-    if (!active) return;
-    const next = zoomed ? 1 : 0;
-    if (zoomState.value !== next) {
-      zoomState.value = next;
-      runOnJS(notifyZoom)(zoomed);
-    }
-    if (deep) {
-      runOnJS(handleDeepZoom)();
-    }
-  };
+  const enableDeepZoom = useCallback(() => setDeepZoom(true), []);
 
   useEffect(() => {
     if (active) return;
-    const wasZoomed = zoomState.value !== 0;
+    cancelAnimation(tx);
+    cancelAnimation(ty);
     scale.value = 1;
-    saved.value = 1;
     tx.value = 0;
     ty.value = 0;
-    savedTx.value = 0;
-    savedTy.value = 0;
-    dragScale.value = 1;
-    borderRadius.value = 0;
-    zoomState.value = 0;
+    zoomState.value = false;
     setDeepZoom(false);
-    if (backdropOpacity) backdropOpacity.value = 1;
-    if (wasZoomed) notifyZoom(false);
+    setIsZoomed(false);
+  }, [active, scale, tx, ty, zoomState]);
+
+  const { gesture: dismissPan, style: dismissStyle } = useSwipeDismiss({
+    height: window.height,
+    enabled: active && !isZoomed,
+    onDismiss,
+    backdropOpacity,
+  });
+
+  const zoomGestures = useMemo(() => {
+    const syncZoom = (next: number) => {
+      "worklet";
+      const zoomed = next > 1.01;
+      if (zoomState.value !== zoomed) {
+        zoomState.value = zoomed;
+        runOnJS(notifyZoom)(zoomed);
+      }
+      if (next >= HIGH_RES_ZOOM_THRESHOLD) runOnJS(enableDeepZoom)();
+    };
+
+    const pinch = Gesture.Pinch()
+      .enabled(active)
+      .onStart((e) => {
+        cancelAnimation(tx);
+        cancelAnimation(ty);
+        start.value = {
+          scale: scale.value,
+          tx: tx.value,
+          ty: ty.value,
+          focalX: e.focalX - dims.value.viewportWidth / 2,
+          focalY: e.focalY - dims.value.viewportHeight / 2,
+        };
+      })
+      .onUpdate((e) => {
+        // Al levantar un dedo el foco salta al que queda: se ignora ese último evento.
+        if (e.numberOfPointers < 2) return;
+        const s = start.value;
+        const next = rubberBandScale(s.scale * e.scale);
+        const focalX = e.focalX - dims.value.viewportWidth / 2;
+        const focalY = e.focalY - dims.value.viewportHeight / 2;
+        scale.value = next;
+        tx.value = pinchTranslation(s.tx, s.scale, s.focalX, focalX, next);
+        ty.value = pinchTranslation(s.ty, s.scale, s.focalY, focalY, next);
+        syncZoom(next);
+      })
+      .onEnd(() => {
+        const target = Math.max(MIN_ZOOM_SCALE, Math.min(MAX_ZOOM_SCALE, scale.value));
+        // Conserva el centro visible al corregir la escala y vuelve dentro de los bordes.
+        const ratio = target / scale.value;
+        const pan = clampPanTranslation(tx.value * ratio, ty.value * ratio, target, dims.value);
+        scale.value = withTiming(target, SETTLE);
+        tx.value = withTiming(pan.x, SETTLE);
+        ty.value = withTiming(pan.y, SETTLE);
+        syncZoom(target);
+      });
+
+    const pan = Gesture.Pan()
+      .enabled(active && isZoomed)
+      .maxPointers(1)
+      .onStart(() => {
+        cancelAnimation(tx);
+        cancelAnimation(ty);
+        start.value = { ...start.value, tx: tx.value, ty: ty.value };
+      })
+      .onUpdate((e) => {
+        const next = clampPanTranslation(
+          start.value.tx + e.translationX,
+          start.value.ty + e.translationY,
+          scale.value,
+          dims.value,
+        );
+        tx.value = next.x;
+        ty.value = next.y;
+      })
+      .onEnd((e) => {
+        const limit = panLimits(scale.value, dims.value);
+        tx.value = withDecay({ velocity: e.velocityX, clamp: [-limit.x, limit.x] });
+        ty.value = withDecay({ velocity: e.velocityY, clamp: [-limit.y, limit.y] });
+      });
+
+    // El doble toque solo hace zoom; marcar favorita es cosa del botón del corazón.
+    const doubleTap = Gesture.Tap()
+      .enabled(active)
+      .numberOfTaps(2)
+      .onEnd((e) => {
+        const target = computeDoubleTapZoomTarget(e.x, e.y, scale.value, dims.value);
+        cancelAnimation(tx);
+        cancelAnimation(ty);
+        scale.value = withTiming(target.scale, SETTLE);
+        tx.value = withTiming(target.x, SETTLE);
+        ty.value = withTiming(target.y, SETTLE);
+        syncZoom(target.scale);
+      });
+    const singleTap = Gesture.Tap()
+      .numberOfTaps(1)
+      .onEnd(() => {
+        if (onSingleTap) runOnJS(onSingleTap)();
+      });
+
+    return { pinch, pan, taps: Gesture.Exclusive(doubleTap, singleTap) };
   }, [
     active,
+    isZoomed,
+    onSingleTap,
+    notifyZoom,
+    enableDeepZoom,
     scale,
-    saved,
-    dragScale,
-    borderRadius,
     tx,
     ty,
-    savedTx,
-    savedTy,
+    start,
+    dims,
     zoomState,
-    backdropOpacity,
-    notifyZoom,
   ]);
 
-  const pinch = Gesture.Pinch()
-    .onUpdate((e) => {
-      scale.value = Math.max(1, Math.min(5, saved.value * e.scale));
-      dragScale.value = 1;
-      borderRadius.value = 0;
-      if (backdropOpacity) backdropOpacity.value = 1;
-      syncZoom(scale.value > 1.01, scale.value > 1.5);
-    })
-    .onEnd(() => {
-      saved.value = scale.value;
-      if (scale.value <= 1) {
-        tx.value = withTiming(0);
-        ty.value = withTiming(0);
-        savedTx.value = 0;
-        savedTy.value = 0;
-        syncZoom(false, false);
-      }
-    });
-
-  const panBase = isZoomed
-    ? Gesture.Pan()
-    : Gesture.Pan().activeOffsetY([-14, 14]).failOffsetX([-14, 14]);
-  const pan = panBase
-    .minPointers(1)
-    .onUpdate((e) => {
-      if (saved.value > 1) {
-        tx.value = savedTx.value + e.translationX;
-        ty.value = savedTy.value + e.translationY;
-        if (backdropOpacity) backdropOpacity.value = 1;
-        return;
-      }
-
-      const vertical = Math.abs(e.translationY) > Math.abs(e.translationX) * 0.7;
-      if (e.translationY > 8 && (vertical || ty.value > 0)) {
-        const frame = computeSwipeDismissFrame(e.translationX, e.translationY, height);
-        tx.value = frame.tx;
-        ty.value = frame.ty;
-        dragScale.value = frame.scale;
-        borderRadius.value = frame.borderRadius;
-        if (backdropOpacity) backdropOpacity.value = frame.backdropOpacity;
-      } else if (e.translationY <= 0) {
-        const frame = computeSwipeDismissFrame(e.translationX, e.translationY, height);
-        tx.value = frame.tx;
-        ty.value = frame.ty;
-        dragScale.value = 1;
-        borderRadius.value = 0;
-        if (backdropOpacity) backdropOpacity.value = 1;
-      } else {
-        tx.value = 0;
-        ty.value = 0;
-        dragScale.value = 1;
-        borderRadius.value = 0;
-        if (backdropOpacity) backdropOpacity.value = 1;
-      }
-    })
-    .onEnd((e) => {
-      if (saved.value > 1) {
-        savedTx.value = tx.value;
-        savedTy.value = ty.value;
-        return;
-      }
-      if (
-        onDismiss &&
-        shouldTriggerSwipeDismiss(e.translationY, e.velocityY, SWIPE_DOWN_THRESHOLD)
-      ) {
-        runOnJS(onDismiss)();
-        return;
-      }
-      tx.value = withSpring(0);
-      ty.value = withSpring(0);
-      dragScale.value = withSpring(1);
-      borderRadius.value = withTiming(0, { duration: 150 });
-      if (backdropOpacity) backdropOpacity.value = withTiming(1, { duration: 150 });
-    });
-
-  const doubleTap = Gesture.Tap()
-    .numberOfTaps(2)
-    .onEnd(() => {
-      if (onDoubleTap) {
-        runOnJS(onDoubleTap)();
-      }
-      const next = saved.value > 1 ? 1 : 2.5;
-      saved.value = next;
-      scale.value = withTiming(next);
-      dragScale.value = 1;
-      borderRadius.value = 0;
-      if (backdropOpacity) backdropOpacity.value = 1;
-      syncZoom(next > 1, next > 1.5);
-      if (next === 1) {
-        tx.value = withTiming(0);
-        ty.value = withTiming(0);
-        savedTx.value = 0;
-        savedTy.value = 0;
-      }
-    });
-
-  const singleTap = Gesture.Tap()
-    .numberOfTaps(1)
-    .onEnd(() => {
-      if (onSingleTap) runOnJS(onSingleTap)();
-    });
-  const taps = Gesture.Exclusive(doubleTap, singleTap);
-
-  const style = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: tx.value },
-      { translateY: ty.value },
-      { scale: scale.value * dragScale.value },
-    ],
-    borderRadius: borderRadius.value,
-    overflow: "hidden",
+  const zoomStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }],
   }));
 
   const activeImageUri = (deepZoom && originalUri) || uri || previewUri || originalUri;
 
+  // El detector va en una vista fija: sobre la vista transformada, las coordenadas del foco
+  // cambiarían con el propio zoom y la imagen temblaría.
   return (
-    <GestureDetector gesture={Gesture.Simultaneous(pinch, pan, taps)}>
-      <Animated.View style={[{ flex: 1 }, style]}>
-        <Image
-          source={activeImageUri ? { uri: activeImageUri } : undefined}
-          placeholder={{ thumbhash }}
-          contentFit="contain"
-          style={{ flex: 1 }}
-          transition={150}
-        />
-      </Animated.View>
+    <GestureDetector
+      gesture={Gesture.Simultaneous(
+        zoomGestures.pinch,
+        zoomGestures.pan,
+        dismissPan,
+        zoomGestures.taps,
+      )}
+    >
+      <View
+        style={styles.fill}
+        collapsable={false}
+        onLayout={(e) => {
+          const { width, height } = e.nativeEvent.layout;
+          dims.value = { ...dims.value, viewportWidth: width, viewportHeight: height };
+        }}
+      >
+        <Animated.View style={[styles.fill, dismissStyle]}>
+          <Animated.View style={[styles.fill, zoomStyle]}>
+            <Image
+              source={activeImageUri ? { uri: activeImageUri } : undefined}
+              placeholder={
+                thumbUri
+                  ? { uri: thumbUri, cacheKey: thumbCacheKey }
+                  : thumbhashPlaceholder(thumbhash)
+              }
+              placeholderContentFit="contain"
+              contentFit="contain"
+              style={styles.fill}
+              transition={150}
+              onLoad={(e) => {
+                // La orientación EXIF puede invertir las medidas del catálogo: manda lo decodificado.
+                const { width, height } = e.source;
+                if (width > 0 && height > 0) {
+                  dims.value = { ...dims.value, imageWidth: width, imageHeight: height };
+                }
+              }}
+            />
+          </Animated.View>
+        </Animated.View>
+      </View>
     </GestureDetector>
   );
 }
+
+const styles = StyleSheet.create({ fill: { flex: 1 } });

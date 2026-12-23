@@ -5,6 +5,39 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 
 ## [Unreleased]
 
+### Añadido
+- Aviso en Fotos, Respaldo y el avatar cuando la app no puede ver toda la galería, con acceso a los
+  ajustes, y guía para que el ahorro de batería no detenga el respaldo (pasos propios en Huawei/Honor).
+
+- Respaldo sin la app abierta en Android: WorkManager retoma la cola aunque el sistema haya matado el
+  proceso, al detectar fotos nuevas y cada 6 h. Los archivos grandes siguen por la parte pendiente.
+- Carpeta privada con desbloqueo del teléfono (migración `0017`, `GET`/`POST /v1/private`).
+- Personas (Android): agrupa las fotos por quién sale en ellas, con nombres, unión de grupos y
+  correcciones. Se activa a mano y todo se calcula y se guarda en el teléfono.
+- Fotos en movimiento de Google, Samsung y Huawei/Honor reproducibles desde el visor.
+- Las fotos se abren y se cierran desde su miniatura, y el pellizco de la cuadrícula sigue a los dedos.
+
+### Cambiado
+- El doble toque en el visor solo hace zoom; antes también marcaba la foto como favorita.
+- Agotar las 6 h de subida en primer plano de Android 15 ya no pausa el respaldo.
+- Una sesión caducada ya no deja el respaldo en pausa después de volver a entrar.
+
+### Corregido
+- Respaldo ya no dice «Todo al día» con acceso parcial o con errores, ni redondea 955/957 a 100 %.
+  La fecha de la última subida viene del servidor y se distingue de la última revisión del teléfono.
+- Un escaneo con acceso parcial ya no borra de la cola lo respaldado. Al recuperar el acceso completo
+  se recorre toda la biblioteca y se reintentan los fallidos.
+- Con acceso parcial no se puede liberar espacio ni excluir un álbum partiendo de «todos».
+- La sesión dura 90 días y se renueva al abrir la app (antes caducaba a los 7 días).
+- Un archivo borrado del teléfono antes de subirse sale de la cola en vez de quedar como error. Si la
+  app no tiene acceso a él, muestra el motivo en español y se reintenta al recuperar el acceso.
+- El zoom sigue a los dedos y la foto ya no se puede sacar de la pantalla.
+- Los videos también se cierran deslizando y sus controles no quedan tapados.
+- Las miniaturas sin vista previa ya no muestran un patrón en blanco y negro.
+- Al deslizar entre fotos que solo están en el teléfono, el visor muestra los datos de la foto visible.
+- Hacer privada una foto oculta todas sus copias en el teléfono, no solo una.
+- Los escaneos de la biblioteca se ejecutan en serie y no se solapan.
+
 ## [1.1.3] - 2026-12-09
 
 ### Añadido

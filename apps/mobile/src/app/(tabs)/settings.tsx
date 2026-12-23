@@ -11,6 +11,7 @@ import {
   FolderInput,
   HardDrive,
   Laptop,
+  LockKeyhole,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -29,7 +30,9 @@ import { formatBytes, formatRelative } from "../../lib/format";
 import { freeSyncedSpace, getSyncedLocal } from "../../lib/free-space";
 import { invalidateMediaLifecycleQueries } from "../../lib/query-client";
 import { appBuild, appVersion } from "../../lib/telemetry";
+import { useMediaAccess } from "../../lib/use-media-access";
 import { toUserMessage } from "../../lib/user-message";
+import { disablePeople } from "../../people/indexer";
 import { performLogout } from "../../queue/logout";
 import { Button, Card, Field } from "../../ui";
 
@@ -108,6 +111,8 @@ export default function SettingsScreen() {
     try {
       const res = await api.deleteAccount({ password });
       toast.success(res.message || "Cuenta eliminada");
+      // La cuenta ya no existe: tampoco deben quedar sus huellas faciales en el teléfono.
+      disablePeople();
       setPasswordPrompt(false);
       setDeletePassword("");
       const userId = session?.user?.id ?? "";
@@ -156,6 +161,7 @@ export default function SettingsScreen() {
   };
 
   // En web no hay copia local que liberar (el blob se borra al terminar).
+  const access = useMediaAccess();
   // `getSyncedLocal` escanea hasta 2000 filas de la cola: memorizarlo por tick
   // evita repetir la lectura en cada render de la pantalla.
   const syncedLocal = useMemo(
@@ -292,7 +298,7 @@ export default function SettingsScreen() {
           </Card>
         </Pressable>
 
-        {syncedLocal.assetIds.length > 0 ? (
+        {access === "all" && syncedLocal.assetIds.length > 0 ? (
           <Card className="gap-3">
             <View className="flex-row items-center gap-2">
               <HardDrive size={16} color="#4f46e5" />
@@ -353,6 +359,23 @@ export default function SettingsScreen() {
             </Card>
           </Pressable>
         )}
+
+        {!isWeb ? (
+          <Pressable onPress={() => router.push("/private")} accessibilityRole="button">
+            <Card className="flex-row items-center justify-between">
+              <View className="flex-row items-center gap-3 flex-1">
+                <LockKeyhole size={18} color="#6366f1" />
+                <View className="flex-1">
+                  <Text className="text-base font-semibold text-neutral-900 dark:text-white">
+                    {t.private.title}
+                  </Text>
+                  <Text className="text-xs text-neutral-500">{t.private.hint}</Text>
+                </View>
+              </View>
+              <ChevronRight size={18} color="#a3a3a3" />
+            </Card>
+          </Pressable>
+        ) : null}
 
         <Pressable onPress={() => router.push("/integrity")} accessibilityRole="button">
           <Card className="flex-row items-center justify-between">

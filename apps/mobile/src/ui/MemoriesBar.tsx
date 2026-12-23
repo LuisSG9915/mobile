@@ -25,6 +25,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../api/client";
 import { t } from "../i18n/es";
 import { computeStoryStep, resolveTapZone, STORY_DURATION_MS } from "../lib/story-player";
+import { thumbhashPlaceholder } from "../lib/thumbhash-placeholder";
 
 type MemoryModalProps = {
   group: MemoryGroup | null;
@@ -128,7 +129,7 @@ function MemoryModal({ group, onClose }: MemoryModalProps) {
         <Animated.View style={[StyleSheet.absoluteFill, kenBurnsStyle]}>
           <Image
             source={{ uri: currentItem.thumbUrl }}
-            placeholder={currentItem.thumbhash ? { thumbhash: currentItem.thumbhash } : undefined}
+            placeholder={thumbhashPlaceholder(currentItem.thumbhash)}
             contentFit="cover"
             style={{ flex: 1 }}
             transition={150}
@@ -259,7 +260,7 @@ export const MemoriesBar = memo(function MemoriesBar() {
               {cover ? (
                 <Image
                   source={{ uri: cover.thumbUrl }}
-                  placeholder={cover.thumbhash ? { thumbhash: cover.thumbhash } : undefined}
+                  placeholder={thumbhashPlaceholder(cover.thumbhash)}
                   contentFit="cover"
                   style={{ width: "100%", height: "100%" }}
                 />

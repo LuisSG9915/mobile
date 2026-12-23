@@ -40,6 +40,7 @@ import { api } from "../api/client";
 import { t } from "../i18n/es";
 import { formatDuration } from "../lib/format";
 import { isExploreZeroQueryState } from "../lib/story-player";
+import { thumbhashPlaceholder } from "../lib/thumbhash-placeholder";
 import { useDebouncedValue } from "../lib/use-debounced-value";
 import { toUserMessage } from "../lib/user-message";
 import { EmptyState } from "../ui";
@@ -834,7 +835,7 @@ export default function SearchScreen() {
               >
                 <Image
                   source={{ uri: item.thumbUrl }}
-                  placeholder={{ thumbhash: item.thumbhash }}
+                  placeholder={thumbhashPlaceholder(item.thumbhash)}
                   style={{ width: "100%", height: "100%" }}
                   contentFit="cover"
                   transition={200}

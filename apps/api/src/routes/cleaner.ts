@@ -67,6 +67,7 @@ export const cleanerApp = new OpenAPIHono<AppEnv>()
           eq(media.userId, user.id),
           eq(media.status, "ready"),
           isNull(media.deletedAt),
+          eq(media.isPrivate, false),
           eq(media.mediaType, "photo"),
         ),
       )
@@ -152,6 +153,7 @@ export const cleanerApp = new OpenAPIHono<AppEnv>()
             eq(media.userId, user.id),
             inArray(media.id, toDelete.slice(i, i + 50)),
             isNull(media.deletedAt),
+            eq(media.isPrivate, false),
           ),
         )
         .returning({ id: media.id });

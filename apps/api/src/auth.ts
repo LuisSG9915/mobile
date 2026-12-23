@@ -17,6 +17,12 @@ export function createAuth(env: Bindings) {
     database: drizzleAdapter(db, { provider: "sqlite" }),
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
+    // El respaldo corre en segundo plano: con los 7 días por defecto, una semana sin abrir la app
+    // cerraba la sesión y detenía las subidas. Cada sesión se puede revocar desde Ajustes.
+    session: {
+      expiresIn: 60 * 60 * 24 * 90,
+      updateAge: 60 * 60 * 24,
+    },
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,

@@ -5,6 +5,7 @@ import * as VideoThumbnails from "expo-video-thumbnails";
 import jpeg from "jpeg-js";
 import { fromByteArray, toByteArray } from "react-native-quick-base64";
 import { rgbaToThumbHash } from "thumbhash";
+import { NEUTRAL_THUMBHASH } from "../lib/thumbhash-placeholder";
 import { fitResize } from "./thumb-fit";
 
 type Dims = { width: number; height: number };
@@ -63,8 +64,7 @@ export async function makeThumbAndHash(
   })();
   // El API exige thumbhash min 1: si el cómputo falló (p. ej. frame de video
   // sin decodificar) se usa un placeholder gris neutro en vez de rechazar.
-  const thumbhash =
-    hashB64 || fromByteArray(rgbaToThumbHash(1, 1, new Uint8Array([128, 128, 128, 255])));
+  const thumbhash = hashB64 || NEUTRAL_THUMBHASH;
 
   // Miniatura: WebP ≤ 50KB con un único fallback (evita 5 decodes del original).
   const attempts: [number, number][] = [

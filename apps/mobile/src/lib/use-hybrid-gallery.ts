@@ -14,6 +14,7 @@ import {
   mergeGallery,
 } from "./gallery";
 import { getLocalAssetById, listLocalAssets, listLocalAssetsPage } from "./local-assets";
+import { hiddenPrivateAssets } from "./private-media";
 import { useSettings, useSyncProgress } from "./store";
 import { useTimeline } from "./timeline";
 
@@ -394,7 +395,7 @@ export function useHybridGallery(
     for (const q of allQueue) {
       if (q.updated_at > maxUpdated) maxUpdated = q.updated_at;
     }
-    const queueFp = `${allQueue.length}:${maxUpdated}`;
+    const queueFp = `${allQueue.length}:${maxUpdated}:${hiddenPrivateAssets().size}`;
 
     const cached = photosCacheRef.current;
     if (
@@ -412,22 +413,24 @@ export function useHybridGallery(
 
     // effectiveLocal ya está memoizado fuera (no re-filtrar en cada tick).
 
-    let effectiveQueue = allQueue;
+    const hidden = hiddenPrivateAssets();
+    const visibleQueue = hidden.size ? allQueue.filter((q) => !hidden.has(q.asset_id)) : allQueue;
+    let effectiveQueue = visibleQueue;
 
     if (albumFilter?.type === "local" || (albumFilter === null && syncedAlbumIds !== null)) {
       const localIdSet = new Set(effectiveLocal.map((a) => a.id));
-      effectiveQueue = allQueue.filter((q) => localIdSet.has(q.asset_id));
+      effectiveQueue = visibleQueue.filter((q) => localIdSet.has(q.asset_id));
     } else if (albumFilter?.type === "remote") {
       const remoteIdSet = new Set(remoteItems.map((r) => r.id));
       const remoteShaSet = new Set(remoteItems.map((r) => r.sha256).filter(Boolean));
-      effectiveQueue = allQueue.filter(
+      effectiveQueue = visibleQueue.filter(
         (q) =>
           (q.remote_id && remoteIdSet.has(q.remote_id)) || (q.sha256 && remoteShaSet.has(q.sha256)),
       );
     }
 
     let merged = mergeGallery({
-      localAssets: effectiveLocal,
+      localAssets: hidden.size ? effectiveLocal.filter((a) => !hidden.has(a.id)) : effectiveLocal,
       queueItems: effectiveQueue,
       remoteItems,
     });

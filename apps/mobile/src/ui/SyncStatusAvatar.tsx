@@ -4,9 +4,11 @@ import { Modal, Pressable, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { useSession } from "../auth/client";
 import { t } from "../i18n/es";
+import { wholePercent } from "../lib/backup-status";
 import { useQueueEvents } from "../lib/events";
 import { formatBytes } from "../lib/format";
 import { useSyncProgress } from "../lib/store";
+import { useMediaAccess } from "../lib/use-media-access";
 import { getQueueStats, isBackupPaused, setBackupPaused } from "../queue/db";
 import { runBackupPass } from "../queue/runner";
 import type { SyncProgressStatus } from "../queue/types";
@@ -52,7 +54,10 @@ export function SyncStatusAvatar() {
       : filesTotal > 0
         ? Math.min(1, Math.max(0, filesTotal - filesRemaining - filesFailed) / filesTotal)
         : 0;
-  const color = RING_COLOR[status];
+  const access = useMediaAccess();
+  // Cola vacía no es biblioteca respaldada si la app no ve todas las fotos.
+  const accessGap = status === "completed" && (access === "limited" || access === "none");
+  const color = accessGap ? RING_COLOR.paused : RING_COLOR[status];
   const r = (SIZE - STROKE) / 2;
   const c = 2 * Math.PI * r;
   const initial = session?.user?.name?.trim()?.charAt(0)?.toUpperCase() ?? null;
@@ -101,7 +106,9 @@ export function SyncStatusAvatar() {
           />
         </Svg>
         <View className="flex-1 items-center justify-center">
-          {status === "completed" ? (
+          {accessGap ? (
+            <AlertCircle size={18} color={color} />
+          ) : status === "completed" ? (
             <Check size={18} color="#16a34a" />
           ) : status === "error" ? (
             <AlertCircle size={18} color="#dc2626" />
@@ -131,7 +138,11 @@ export function SyncStatusAvatar() {
               </Text>
             </View>
             <Text className="text-sm font-medium" style={{ color }}>
-              {STATUS_TEXT[status]}
+              {accessGap
+                ? access === "none"
+                  ? t.backup.noAccessStatus
+                  : t.backup.limitedStatus
+                : STATUS_TEXT[status]}
             </Text>
             {stats ? (
               <Text className="text-sm text-neutral-600 dark:text-neutral-300">
@@ -155,7 +166,7 @@ export function SyncStatusAvatar() {
               </Text>
             ) : null}
             <Text className="text-2xl font-bold text-neutral-900 dark:text-white self-center">
-              {Math.round(pct * 100)}%
+              {wholePercent(pct)}%
             </Text>
             {paused || filesRemaining > 0 ? (
               <Pressable

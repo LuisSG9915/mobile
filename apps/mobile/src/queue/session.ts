@@ -12,7 +12,7 @@ import { closeQueue, initializeQueue } from "./db";
  *   selladas con su user_id y no se procesan bajo otra cuenta.
  */
 export function useQueueSession(): { ready: boolean; error: string | null } {
-  const { data: session } = useSession();
+  const { data: session, isPending, error: sessionError } = useSession();
   const userId = session?.user?.id;
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -20,6 +20,9 @@ export function useQueueSession(): { ready: boolean; error: string | null } {
   useEffect(() => {
     let active = true;
     if (!userId) {
+      // Mientras la sesión carga (o sin red para confirmarla) no se sabe si la hay: soltar la cola
+      // aquí borraría su dueño y cortaría una ventana de respaldo en curso.
+      if (isPending || sessionError) return;
       setReady(false);
       void closeQueue();
       return;
@@ -36,7 +39,7 @@ export function useQueueSession(): { ready: boolean; error: string | null } {
     return () => {
       active = false;
     };
-  }, [userId]);
+  }, [userId, isPending, sessionError]);
 
   return { ready, error };
 }

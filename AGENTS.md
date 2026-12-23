@@ -59,6 +59,21 @@ La app Expo también corre en navegador. Particularidades:
 - **Versión visible:** `appVersion()`/`appBuild()` (`lib/telemetry.ts`) leen la versión real del binario que gestiona EAS, no la de `app.json`.
 - **Error boundary global:** exportado en `app/_layout.tsx`; captura en Sentry y permite compartir diagnóstico.
 
+## Respaldo sin la app abierta (Android)
+
+- `modules/upload-foreground` incluye `BackupWorker` (WorkManager). Lanza la tarea headless
+  `PhotosBackup` de `queue/background.ts`, que **siempre** debe llamar a `finishNativeBackup`.
+- No volver a registrar la tarea de `expo-background-task` en Android: al terminar destruye el motor
+  de JS y corta la ventana del worker.
+- Kotlin nunca abre `photos_queue.db`.
+- Todo listado nuevo de `media` en el API debe excluir `is_private`; añadirlo a `test/private.test.ts`.
+
+## Personas (Android)
+
+- Caras, huellas y nombres no salen del teléfono: ni al API, ni a Sentry, ni a la caché de React Query.
+  La base vive en `noBackupFilesDir` (`src/people/db.ts`); no moverla a la carpeta normal de SQLite.
+- Todo flujo que borre o haga privado un archivo local debe llamar a `forgetAssets`.
+
 ## Reglas
 
 - NO ejecutar `assembleDebug` / builds nativos salvo que sea estrictamente necesario (cambios en deps nativas). Se usa dev-client y se compila una sola vez.

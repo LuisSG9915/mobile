@@ -10,6 +10,7 @@ import {
   Folder,
   FolderPlus,
   Heart,
+  LockKeyhole,
   MapPin,
   Pause,
   Play,
@@ -19,13 +20,14 @@ import {
   Wifi,
   X,
 } from "lucide-react-native";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   BackHandler,
   FlatList,
   type GestureResponderEvent,
+  Linking,
   Modal,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -54,14 +56,25 @@ import { useQueueEvents, useThrottledQueueTick } from "../../lib/events";
 import { formatDuration, monthLabelUtc } from "../../lib/format";
 import { deleteLocalAssets } from "../../lib/free-space";
 import type { GalleryRow, HybridPhoto } from "../../lib/gallery";
-import { buildGridGeometry, GRID_GAP, HEADER_HEIGHT, hitTestPhoto } from "../../lib/grid-geometry";
+import {
+  buildGridGeometry,
+  GRID_GAP,
+  HEADER_HEIGHT,
+  hitTestPhoto,
+  photoOffset,
+} from "../../lib/grid-geometry";
 import { hapticMedium, hapticSelection } from "../../lib/haptics";
 import { canDecodeWithoutAlpha } from "../../lib/image-alpha";
 import { monthJumpView } from "../../lib/month-jump";
-import { queryClient } from "../../lib/query-client";
+import { deletePrivateLocalCopies, setPrivate } from "../../lib/private-media";
+import { invalidateMediaLifecycleQueries, queryClient } from "../../lib/query-client";
 import { useSettings, useSyncProgress } from "../../lib/store";
+import { thumbhashPlaceholder } from "../../lib/thumbhash-placeholder";
 import { useHybridGallery } from "../../lib/use-hybrid-gallery";
+import { useMediaAccess } from "../../lib/use-media-access";
+import { toUserMessage } from "../../lib/user-message";
 import { useSystemVideoThumbnail } from "../../lib/video-thumbnail";
+import { setViewerOrigin } from "../../lib/viewer-origin";
 import { hasQuotaFailure, isBackupPaused, retryFailed, setBackupPaused } from "../../queue/db";
 import { allowUploadOnCellularOnce, isRunning } from "../../queue/processor";
 import { runBackupPass } from "../../queue/runner";
@@ -184,7 +197,7 @@ const PhotoCell = memo(
                 setRemoteThumbFailed(true);
               }
             }}
-            placeholder={photo.thumbhash ? { thumbhash: photo.thumbhash } : undefined}
+            placeholder={thumbhashPlaceholder(photo.thumbhash)}
             contentFit="cover"
             transition={200}
             recyclingKey={photo.key}
@@ -264,7 +277,19 @@ const SmartSyncBanner = memo(function SmartSyncBanner() {
   const paused = isBackupPaused();
   const [dismissed, setDismissed] = useState(false);
 
+  const access = useMediaAccess();
+
   const banner = useMemo(() => {
+    if (access === "limited" || access === "none") {
+      return {
+        kind: "access" as const,
+        text: access === "none" ? t.gallery.bannerAccessNone : t.gallery.bannerAccessLimited,
+        action: t.gallery.bannerAccessAction,
+        onPress: () => {
+          void Linking.openSettings();
+        },
+      };
+    }
     if (status === "error" && hasQuotaFailure()) {
       // Reintentar solo volvería a topar con la cuota: llevar a liberar espacio.
       return {
@@ -313,7 +338,7 @@ const SmartSyncBanner = memo(function SmartSyncBanner() {
       };
     }
     return null;
-  }, [status, filesRemaining, paused, wifiOnly]);
+  }, [access, status, filesRemaining, paused, wifiOnly]);
 
   useEffect(() => {
     setDismissed(false);
@@ -322,7 +347,7 @@ const SmartSyncBanner = memo(function SmartSyncBanner() {
   if (!banner || dismissed) return null;
   return (
     <View className="mx-4 mb-2 flex-row items-center gap-2 rounded-xl border border-amber-300/60 bg-amber-50 px-3 py-2 dark:border-amber-700/60 dark:bg-amber-950/40">
-      {banner.kind === "error" ? (
+      {banner.kind === "error" || banner.kind === "access" ? (
         <AlertCircle size={15} color="#dc2626" />
       ) : banner.kind === "paused" ? (
         <Pause size={15} color="#d97706" />
@@ -583,22 +608,65 @@ export default function GalleryScreen() {
 
   // ---- gestos ----
 
+  // La cuadrícula acompaña a los dedos; al soltar cambia de densidad conservando la foto pellizcada.
+  const gridScale = useSharedValue(1);
+  const scopeKeyRef = useRef("");
+  const gridFocal = useSharedValue({ x: 0, y: 0 });
+  const [pinchAnchor, setPinchAnchor] = useState<{
+    scope: string;
+    columns: number;
+    rowIndex: number;
+    offset: number;
+    fromScale: number;
+  } | null>(null);
+  const gridStyle = useAnimatedStyle(() => ({
+    transformOrigin: [gridFocal.value.x, gridFocal.value.y, 0],
+    transform: [{ scale: gridScale.value }],
+  }));
+
   const applyPinch = useCallback(
-    (dir: -1 | 1) => {
+    (dir: -1 | 1, x: number, y: number, scale: number) => {
       const next = pinchLevel(columns, dir);
-      if (next === columns) return;
+      if (next === columns) {
+        gridScale.value = withTiming(1, { duration: 180 });
+        return;
+      }
       hapticSelection();
+      const nextCell = width / next;
+      const hit = hitTestPhoto(geometry, rows, x, y + scrollY.current, columns, cell);
+      setPinchAnchor({
+        scope: scopeKeyRef.current,
+        columns: next,
+        rowIndex: hit ?? -1,
+        offset: nextCell / 2 - y,
+        // Arranca con el tamaño que tenían las fotos bajo los dedos.
+        fromScale: Math.max(0.6, Math.min(1.8, (scale * cell) / nextCell)),
+      });
       setGridColumns(next);
     },
-    [columns, setGridColumns],
+    [columns, setGridColumns, geometry, rows, cell, width, gridScale],
   );
+  useLayoutEffect(() => {
+    if (!pinchAnchor) return;
+    gridScale.value = pinchAnchor.fromScale;
+    gridScale.value = withTiming(1, { duration: 220 });
+  }, [pinchAnchor, gridScale]);
   const pinch = useMemo(
     () =>
-      Gesture.Pinch().onEnd((e) => {
-        if (e.scale > 1.2) runOnJS(applyPinch)(-1);
-        else if (e.scale < 0.8) runOnJS(applyPinch)(1);
-      }),
-    [applyPinch],
+      Gesture.Pinch()
+        .onStart((e) => {
+          gridFocal.value = { x: e.focalX, y: e.focalY };
+        })
+        .onUpdate((e) => {
+          gridScale.value = Math.max(0.75, Math.min(1.5, 1 + (e.scale - 1) * 0.6));
+        })
+        .onEnd((e) => {
+          const { x, y } = gridFocal.value;
+          if (e.scale > 1.2) runOnJS(applyPinch)(-1, x, y, gridScale.value);
+          else if (e.scale < 0.8) runOnJS(applyPinch)(1, x, y, gridScale.value);
+          else gridScale.value = withTiming(1, { duration: 180 });
+        }),
+    [applyPinch, gridFocal, gridScale],
   );
 
   const hitFromTouch = (e: GestureResponderEvent) => {
@@ -635,6 +703,8 @@ export default function GalleryScreen() {
   // cambia de identidad.
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+  const geometryRef = useRef(geometry);
+  geometryRef.current = geometry;
 
   const toggleDay = useCallback((headerRowIndex: number) => {
     const list = rowsRef.current;
@@ -659,6 +729,26 @@ export default function GalleryScreen() {
       if (selectedRef.current) {
         togglePhoto(photo.key);
       } else {
+        const index = rowsRef.current.findIndex((r) => r.type === "photo" && r.key === photo.key);
+        const at = photoOffset(geometryRef.current, index, cell);
+        const uri = photo.thumbUrl ?? photo.localUri;
+        setViewerOrigin(
+          at && uri
+            ? {
+                key: photo.key,
+                rect: {
+                  x: gridPage.current.x + at.x,
+                  y: gridPage.current.y + at.y - scrollY.current,
+                  width: cell - GRID_GAP,
+                  height: cell - GRID_GAP,
+                },
+                source: {
+                  uri,
+                  cacheKey: photo.remoteId ? `thumb-${photo.remoteId}` : photo.key,
+                },
+              }
+            : null,
+        );
         router.push({
           pathname: "/media/[id]",
           params: {
@@ -684,7 +774,7 @@ export default function GalleryScreen() {
         });
       }
     },
-    [togglePhoto, albumFilter, timelineBefore],
+    [togglePhoto, albumFilter, timelineBefore, cell],
   );
 
   // ---- acciones de la barra contextual ----
@@ -701,6 +791,39 @@ export default function GalleryScreen() {
     } finally {
       setBusyAction(false);
     }
+  };
+
+  const movePrivateSelected = () => {
+    if (busyAction || !remoteSel.length) return;
+    const ids = Array.from(new Set(remoteSel.map((p) => p.remoteId as string)));
+    const run = async () => {
+      setBusyAction(true);
+      try {
+        const localIds = await setPrivate(ids, true);
+        toast.success(t.private.moved(ids.length));
+        if (localIds.length > 0) {
+          Alert.alert(t.private.localTitle, t.private.localBody(localIds.length), [
+            { text: t.private.localKeep, style: "cancel" },
+            {
+              text: t.private.localDelete,
+              style: "destructive",
+              onPress: () => void deletePrivateLocalCopies(localIds).catch(() => {}),
+            },
+          ]);
+        }
+      } catch (err) {
+        toast.error(toUserMessage(err));
+      } finally {
+        setSelected(null);
+        void invalidateMediaLifecycleQueries(queryClient);
+        useQueueEvents.getState().emit();
+        setBusyAction(false);
+      }
+    };
+    Alert.alert(t.private.title, t.private.moveConfirm(ids.length), [
+      { text: "Cancelar", style: "cancel" },
+      { text: t.private.move, onPress: () => void run() },
+    ]);
   };
 
   const deleteSelected = () => {
@@ -861,6 +984,7 @@ export default function GalleryScreen() {
   const scopeKey = `${timelineFilter}|${
     albumFilter ? `${albumFilter.type}:${albumFilter.albumId}` : "all"
   }|${syncedAlbumIds?.join(",") ?? "ALL"}`;
+  scopeKeyRef.current = scopeKey;
 
   // Mes activo del salto temporal (`before` es el fin de mes en ISO).
   const scopeYm = useMemo(() => {
@@ -963,6 +1087,16 @@ export default function GalleryScreen() {
           >
             <FolderPlus size={20} color={remoteSel.length ? "#4f46e5" : "#d4d4d4"} />
           </Pressable>
+          {!isWeb ? (
+            <Pressable
+              onPress={movePrivateSelected}
+              accessibilityLabel={t.private.move}
+              hitSlop={8}
+              disabled={!remoteSel.length || busyAction}
+            >
+              <LockKeyhole size={20} color={remoteSel.length ? "#4f46e5" : "#d4d4d4"} />
+            </Pressable>
+          ) : null}
           <Pressable
             onPress={deleteSelected}
             accessibilityLabel={t.gallery.deleteAction}
@@ -1134,45 +1268,55 @@ export default function GalleryScreen() {
             onTouchEnd={() => setDragSelecting(false)}
             onTouchCancel={() => setDragSelecting(false)}
           >
-            <FlashList<GalleryRow>
-              key={`${scopeKey}|${columns}`}
-              ref={listRef}
-              data={rows}
-              keyExtractor={listKeyExtractor}
-              numColumns={columns}
-              stickyHeaderIndices={sticky}
-              // FlashList v2 activa maintainVisibleContentPosition por defecto
-              // (ScrollAnchor en y=1e6 + native maintain) y en la galería, que
-              // pasa de 0 a miles de filas y reordena al escanear, provoca que
-              // la lista arranque desplazada a un mes viejo y/o sin celdas.
-              // La galería no es un chat: no necesita anclaje de contenido.
-              maintainVisibleContentPosition={{ disabled: true }}
-              scrollEnabled={!dragSelecting}
-              getItemType={listItemType}
-              overrideItemLayout={overrideItemLayout}
-              // drawDistance acotado: cada celda de video decodifica un frame
-              // (~8 MB transitorio); 2×viewport de margen dejaba decenas de
-              // decodes concurrentes y el SO mataba la app por presión.
-              drawDistance={Math.round(width)}
-              removeClippedSubviews={Platform.OS !== "web"}
-              onScroll={handleScroll}
-              scrollEventThrottle={16}
-              onEndReached={() => {
-                void loadMore();
-              }}
-              onEndReachedThreshold={0.8}
-              refreshControl={
-                <RefreshControl
-                  refreshing={query.isRefetching}
-                  onRefresh={() => {
-                    setTimelineBefore(undefined);
-                    void query.refetch();
-                    void refreshLocal();
-                  }}
-                />
-              }
-              renderItem={renderItem}
-            />
+            <Animated.View style={[{ flex: 1 }, gridStyle]}>
+              <FlashList<GalleryRow>
+                key={`${scopeKey}|${columns}`}
+                {...(pinchAnchor?.columns === columns &&
+                pinchAnchor.scope === scopeKey &&
+                pinchAnchor.rowIndex >= 0
+                  ? {
+                      initialScrollIndex: pinchAnchor.rowIndex,
+                      initialScrollIndexParams: { viewOffset: pinchAnchor.offset },
+                    }
+                  : null)}
+                ref={listRef}
+                data={rows}
+                keyExtractor={listKeyExtractor}
+                numColumns={columns}
+                stickyHeaderIndices={sticky}
+                // FlashList v2 activa maintainVisibleContentPosition por defecto
+                // (ScrollAnchor en y=1e6 + native maintain) y en la galería, que
+                // pasa de 0 a miles de filas y reordena al escanear, provoca que
+                // la lista arranque desplazada a un mes viejo y/o sin celdas.
+                // La galería no es un chat: no necesita anclaje de contenido.
+                maintainVisibleContentPosition={{ disabled: true }}
+                scrollEnabled={!dragSelecting}
+                getItemType={listItemType}
+                overrideItemLayout={overrideItemLayout}
+                // drawDistance acotado: cada celda de video decodifica un frame
+                // (~8 MB transitorio); 2×viewport de margen dejaba decenas de
+                // decodes concurrentes y el SO mataba la app por presión.
+                drawDistance={Math.round(width)}
+                removeClippedSubviews={Platform.OS !== "web"}
+                onScroll={handleScroll}
+                scrollEventThrottle={16}
+                onEndReached={() => {
+                  void loadMore();
+                }}
+                onEndReachedThreshold={0.8}
+                refreshControl={
+                  <RefreshControl
+                    refreshing={query.isRefetching}
+                    onRefresh={() => {
+                      setTimelineBefore(undefined);
+                      void query.refetch();
+                      void refreshLocal();
+                    }}
+                  />
+                }
+                renderItem={renderItem}
+              />
+            </Animated.View>
             {rows.length > 20 && !albumFilter ? (
               <FastScrubber
                 geometry={geometry}

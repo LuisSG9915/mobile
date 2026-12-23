@@ -81,7 +81,29 @@ export const t = {
     wifiOnlyHelp: "Las subidas esperan a que haya Wi-Fi para no usar tus datos móviles.",
     includeVideos: "Incluir videos",
     includeVideosHelp: "Los videos ocupan más espacio y tardan más en subir.",
-    lastBackup: (when: string) => `Último respaldo: ${when}`,
+    lastBackup: (when: string) => `Última subida a tu nube: ${when}`,
+    lastCheck: (when: string) => `Última revisión del teléfono: ${when}`,
+    failedStatus: (n: number) =>
+      n === 1 ? "1 elemento no se pudo respaldar" : `${n} elementos no se pudieron respaldar`,
+    limitedStatus: "Solo se respaldan las fotos que permitiste",
+    noAccessStatus: "Sin acceso a tus fotos",
+    accessLimitedTitle: "La app no ve todas tus fotos",
+    accessLimitedBody:
+      "Android o iOS solo le permite ver algunas, así que las demás no se respaldan. En los ajustes de la app, abre los permisos de fotos y videos y permite el acceso a todo.",
+    accessNoneTitle: "La app no puede ver tus fotos",
+    accessNoneBody:
+      "Sin este permiso no se respalda nada nuevo. En los ajustes de la app, abre los permisos de fotos y videos y permite el acceso a todo.",
+    openSettings: "Abrir ajustes",
+    albumsNeedAccess:
+      "Permite el acceso a todas tus fotos antes de excluir un álbum: ahora no se ven todos.",
+    batteryTitle: "Evita que el teléfono detenga el respaldo",
+    batteryBody:
+      "El ahorro de batería puede cerrar la app mientras sube. En los ajustes de la app, entra en Batería y permite el uso sin restricciones.",
+    batteryBodyHuawei:
+      "Huawei y Honor cierran apps en segundo plano. Ve a Ajustes, Batería, Inicio de aplicaciones, busca Photos, desactiva la gestión automática y permite las tres opciones.",
+    batteryDone: "Ya lo hice",
+    fileUnavailable:
+      "No se pudo leer el archivo en el teléfono: se borró o la app no tiene acceso a él.",
     pendingHere: "Pendientes en este dispositivo",
     scanning: "Escaneando…",
     scanForNew: "Buscar fotos nuevas",
@@ -121,6 +143,9 @@ export const t = {
     emptyTitle: "Aún no hay fotos respaldadas",
     emptyBody: "Activa el respaldo y tus fotos aparecerán aquí al instante.",
     emptyAction: "Ir al respaldo",
+    bannerAccessLimited: "La app no ve todas tus fotos: algunas no se respaldan",
+    bannerAccessNone: "Sin acceso a tus fotos: no se respalda nada nuevo",
+    bannerAccessAction: "Permitir",
     pendingBadge: "Pendiente",
     selectedN: (n: number) => `${n} seleccionadas`,
     cancelSelection: "Cancelar selección",
@@ -200,7 +225,75 @@ export const t = {
       return (phase && labels[phase]) || "";
     },
   },
+  people: {
+    title: "Personas",
+    hint: "Agrupa tus fotos por quién sale en ellas",
+    introTitle: "Encuentra a tu gente",
+    introBody:
+      "La app busca caras en las fotos de este teléfono y agrupa las que se parecen.\n\nTodo ocurre aquí: ni las caras, ni los nombres, ni los grupos se envían a la nube ni entran en las copias de seguridad del teléfono.",
+    enable: "Activar Personas",
+    androidOnly: "Personas solo está disponible en la app de Android.",
+    needsUpdate: "Instala la última versión de la app para usar Personas.",
+    analyzing: (done: number, total: number) =>
+      `Analizando ${done.toLocaleString("es")} de ${total.toLocaleString("es")} fotos`,
+    analyzingHint: "Avanza mientras la app está abierta.",
+    offline: "No se pudo comprobar qué fotos son privadas. Hasta entonces no se analiza ninguna.",
+    noAccess: "Da acceso a tus fotos para poder agrupar a las personas.",
+    failed: "No se pudieron analizar las fotos.",
+    empty: "Todavía no hay personas",
+    emptyBody:
+      "Aparecen cuando alguien sale en al menos 3 fotos de los álbumes que respaldas en este teléfono.",
+    unnamed: "¿Quién es?",
+    photos: (n: number) => `${n} ${n === 1 ? "foto" : "fotos"}`,
+    addName: "Añadir nombre",
+    nameLabel: "Nombre",
+    save: "Guardar",
+    mergeTitle: "¿Es la misma persona?",
+    mergeBody: (name: string) =>
+      `Ya hay alguien llamado ${name}. Si unes los dos grupos no podrás volver a separarlos.`,
+    merge: "Unir",
+    keepApart: "Son distintas",
+    notThisPerson: "No es esta persona",
+    detached: (n: number) => `${n} ${n === 1 ? "foto quitada" : "fotos quitadas"} de esta persona`,
+    hide: "Ocultar persona",
+    unhide: "Volver a mostrar",
+    showHidden: "Ver ocultas",
+    showVisible: "Ver visibles",
+    noPhotos: "No quedan fotos de esta persona en el teléfono",
+    disable: "Desactivar y borrar",
+    disableBody:
+      "Se borrarán de este teléfono todas las caras, los nombres y los grupos. Tus fotos no cambian.",
+    disabled: "Personas desactivado y borrado",
+  },
+  private: {
+    title: "Carpeta privada",
+    hint: "Fotos que solo se ven con tu huella, rostro o PIN",
+    move: "Mover a la carpeta privada",
+    moveConfirm: (n: number) =>
+      `¿Mover ${n} ${n === 1 ? "elemento" : "elementos"} a la carpeta privada? Saldrán de Fotos, la búsqueda, los recuerdos y todos los álbumes, también de los compartidos.`,
+    moved: (n: number) => `${n} ${n === 1 ? "elemento movido" : "elementos movidos"}`,
+    localTitle: "¿Borrar también del teléfono?",
+    localBody: (n: number) =>
+      `${n} ${n === 1 ? "copia sigue" : "copias siguen"} en la galería del teléfono, donde cualquiera con el móvil puede verlas. Tu nube conserva los originales.`,
+    localKeep: "Conservar",
+    localDelete: "Borrar del teléfono",
+    onlyBackedUp: "Solo se pueden mover elementos ya respaldados.",
+    unlock: "Desbloquear",
+    unlockPrompt: "Abre tu carpeta privada",
+    lockedBody: "Desbloquea para ver tus fotos privadas.",
+    noDeviceLock:
+      "Configura un PIN, una huella o el rostro en los ajustes del teléfono para usar la carpeta privada.",
+    empty: "Tu carpeta privada está vacía",
+    emptyBody: "Selecciona fotos en la pestaña Fotos y toca el candado.",
+    release: "Sacar",
+    releaseConfirm: (n: number) =>
+      `¿Sacar ${n} ${n === 1 ? "elemento" : "elementos"} de la carpeta privada? ${n === 1 ? "Volverá" : "Volverán"} a verse en Fotos.`,
+    released: "De vuelta en Fotos",
+  },
   viewer: {
+    motion: "En movimiento",
+    motionPlay: "Reproducir foto en movimiento",
+    motionStop: "Detener foto en movimiento",
     info: "Información",
     date: "Fecha",
     size: "Tamaño",

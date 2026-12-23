@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, useColorScheme, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { t } from "../i18n/es";
+import { wholePercent } from "../lib/backup-status";
 import { useItemProgress } from "../lib/store";
 
 export function Button({
@@ -229,7 +230,7 @@ export function ProgressRing({
         />
       </Svg>
       <Text className="text-2xl font-bold text-neutral-900 dark:text-white">
-        {Math.round(pct * 100)}%
+        {wholePercent(pct)}%
       </Text>
     </View>
   );

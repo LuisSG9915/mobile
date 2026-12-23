@@ -68,3 +68,17 @@ describe("free-space safety & batching", () => {
     expect(res.cancelledByUser).toBe(true);
   });
 });
+
+describe("freeSyncedSpace con acceso parcial", () => {
+  it("no intenta borrar nada", async () => {
+    vi.resetModules();
+    const deleteAssetsAsync = vi.fn();
+    vi.doMock("expo-media-library/legacy", () => ({ deleteAssetsAsync }));
+    vi.doMock("../api/client", () => ({ api: {} }));
+    vi.doMock("../queue/permissions", () => ({ getMediaAccess: async () => "limited" }));
+    // @ts-expect-error -- import nativo explícito
+    const native = await import("./free-space.ts");
+    expect(await native.freeSyncedSpace()).toBe(0);
+    expect(deleteAssetsAsync).not.toHaveBeenCalled();
+  });
+});

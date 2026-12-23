@@ -33,6 +33,7 @@ import { t } from "../../../i18n/es";
 import { formatDuration } from "../../../lib/format";
 import { downloadPublicAlbum } from "../../../lib/public-download";
 import { saveDownload } from "../../../lib/save-download";
+import { thumbhashPlaceholder } from "../../../lib/thumbhash-placeholder";
 import { EmptyState, ErrorState } from "../../../ui";
 
 function NativePublicVideo({ uri }: { uri: string }) {
@@ -310,7 +311,7 @@ export default function SharedAlbumScreen() {
           >
             <Image
               source={{ uri: item.thumbUrl }}
-              placeholder={{ thumbhash: item.thumbhash }}
+              placeholder={thumbhashPlaceholder(item.thumbhash)}
               style={{ width: "100%", height: "100%" }}
               contentFit="cover"
               transition={200}
@@ -398,7 +399,7 @@ export default function SharedAlbumScreen() {
                 ) : (
                   <Image
                     source={{ uri: selectedPhoto.thumbUrl }}
-                    placeholder={{ thumbhash: selectedPhoto.thumbhash }}
+                    placeholder={thumbhashPlaceholder(selectedPhoto.thumbhash)}
                     style={{ width: "100%", height: "100%" }}
                     contentFit="contain"
                   />
@@ -407,7 +408,7 @@ export default function SharedAlbumScreen() {
                 <Image
                   // Sin allowDownload solo llega miniatura: el enlace no expone originales.
                   source={{ uri: selectedPhoto.originalUrl ?? selectedPhoto.thumbUrl }}
-                  placeholder={{ thumbhash: selectedPhoto.thumbhash }}
+                  placeholder={thumbhashPlaceholder(selectedPhoto.thumbhash)}
                   style={{ width: "100%", height: "100%" }}
                   contentFit="contain"
                   transition={150}

@@ -5,10 +5,13 @@ import * as MediaLibrary from "expo-media-library/legacy";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 import { ApiError, api } from "../api/client";
+import { t } from "../i18n/es";
 import { useQueueEvents } from "../lib/events";
+import { mediaAccessOf } from "../lib/media-access";
 import { queryClient } from "../lib/query-client";
 import { useItemProgress, useSettings } from "../lib/store";
 import { cancelVideoCompression, createVideoPreview } from "../lib/video-optimizer";
+import { loadArtifacts, purgeStaleArtifacts, removeArtifacts, saveArtifacts } from "./artifacts";
 import {
   bumpAttempt,
   clearMultipartState,
@@ -21,6 +24,7 @@ import {
   isBackupPaused,
   type QueueItem,
   recoverInterrupted,
+  removeQueueItems,
   setBackupPaused,
   setItemHash,
   setNeedsEmailVerification,
@@ -221,6 +225,20 @@ async function uploadFile(
   }
 }
 
+/** MediaStore ya no devuelve el archivo: reintentar no lo arregla. */
+class AssetUnavailableError extends Error {
+  constructor() {
+    super(t.backup.fileUnavailable);
+    this.name = "AssetUnavailableError";
+  }
+}
+
+/** La ventana en segundo plano se acaba: la subida por partes sigue en la próxima. */
+class WindowClosedError extends Error {}
+
+/** Fin de la ventana actual; Infinity con la app abierta. */
+let passDeadline = Number.POSITIVE_INFINITY;
+
 async function processItem(item: QueueItem, allowLookahead = true): Promise<void> {
   console.info(
     "[queue] processItem:start " +
@@ -240,6 +258,8 @@ async function processItem(item: QueueItem, allowLookahead = true): Promise<void
     ASSET_INFO_DEADLINE_MS,
     "leer-info",
   );
+  // expo devuelve null si MediaStore ya no conoce el archivo o el acceso es parcial.
+  if (!info) throw new AssetUnavailableError();
   const localUri = info.localUri ?? item.uri;
   const file = new File(localUri);
   const fileSize = file.size ?? 0;
@@ -308,19 +328,29 @@ async function processItem(item: QueueItem, allowLookahead = true): Promise<void
 
   await setState(item.asset_id, "thumbnailing");
   emitStructure();
-  const cachedThumb = thumbCache.get(item.asset_id);
-  const thumb =
+  const multipart = fileSize > MULTIPART_THRESHOLD_BYTES;
+  const saved = multipart ? loadArtifacts(sha256) : null;
+  const cachedThumb = saved?.thumb ?? thumbCache.get(item.asset_id);
+  let thumb =
     cachedThumb ??
     (await withDeadline(
       makeThumbAndHash(mediaType, localUri, dims),
       THUMB_DEADLINE_MS,
       "miniatura",
     ));
-  if (cachedThumb) thumbCache.delete(item.asset_id);
+  thumbCache.delete(item.asset_id);
 
-  let preview: { uri: string; bytes: number } | null = null;
-  if (mediaType === "video") {
-    if (fileSize <= VIDEO_PREVIEW_MAX_BYTES) {
+  let preview: { uri: string; bytes: number } | null = saved?.preview ?? null;
+  if (saved) {
+    // Reanudación: mismos archivos, mismos tamaños ya reservados en el servidor.
+  } else if (mediaType === "video") {
+    const previewBudget = Math.max(
+      PREVIEW_MIN_DEADLINE_MS,
+      (durationMs ?? 0) * PREVIEW_DEADLINE_RATIO,
+    );
+    // Si la compresión no cabe en la ventana, se sube sin vista previa: empezarla y perderla en
+    // cada ventana dejaría el video sin subir nunca.
+    if (fileSize <= VIDEO_PREVIEW_MAX_BYTES && Date.now() + previewBudget < passDeadline) {
       let cancelId: string | null = null;
       preview = await withDeadline(
         createVideoPreview(localUri, {
@@ -328,7 +358,7 @@ async function processItem(item: QueueItem, allowLookahead = true): Promise<void
             cancelId = id;
           },
         }),
-        Math.max(PREVIEW_MIN_DEADLINE_MS, (durationMs ?? 0) * PREVIEW_DEADLINE_RATIO),
+        previewBudget,
         "preview-video",
         () => {
           if (cancelId) cancelVideoCompression(cancelId);
@@ -345,11 +375,20 @@ async function processItem(item: QueueItem, allowLookahead = true): Promise<void
     );
   }
 
+  if (multipart && !saved) {
+    const generated = { thumb, preview };
+    ({ thumb, preview } = saveArtifacts(sha256, generated));
+    if (thumb.uri !== generated.thumb.uri) {
+      safeDelete(generated.thumb.uri);
+      if (generated.preview) safeDelete(generated.preview.uri);
+    }
+  }
+
   await setState(item.asset_id, "init", { sha256 });
   emitStructure();
 
   // Subida multipart reanudable para archivos > 20 MB
-  if (fileSize > MULTIPART_THRESHOLD_BYTES) {
+  if (multipart) {
     const multipartPayload = {
       sha256,
       mediaType,
@@ -374,6 +413,7 @@ async function processItem(item: QueueItem, allowLookahead = true): Promise<void
     if (init.status === "duplicate") {
       await setState(item.asset_id, "duplicate", { remote_id: init.id, bytes_sent: fileSize });
       useItemProgress.getState().clearItemProgress(item.asset_id);
+      removeArtifacts(sha256);
       safeDelete(thumb.uri);
       if (preview) safeDelete(preview.uri);
       refreshRemoteData();
@@ -392,13 +432,9 @@ async function processItem(item: QueueItem, allowLookahead = true): Promise<void
       ...(canResume ? {} : { parts: "[]" }),
     });
     emitStructure();
+    // Se conservan hasta completar: la próxima ventana los necesita con el mismo tamaño.
     await uploadFile(init.thumb, thumb.uri);
-    safeDelete(thumb.uri);
-
-    if (init.preview && preview) {
-      await uploadFile(init.preview, preview.uri);
-      safeDelete(preview.uri);
-    }
+    if (init.preview && preview) await uploadFile(init.preview, preview.uri);
 
     await setState(item.asset_id, "uploading_original");
     emitStructure();
@@ -460,6 +496,7 @@ async function processItem(item: QueueItem, allowLookahead = true): Promise<void
 
         await mapWithConcurrency(presignedParts, PART_UPLOAD_CONCURRENCY, async (part) => {
           if (cancelled) throw new Error("Subida cancelada.");
+          if (Date.now() > passDeadline) throw new WindowClosedError();
           const start = (part.partNumber - 1) * current.partSize;
           const end = Math.min(fileSize, start + current.partSize);
           const partLength = end - start;
@@ -553,6 +590,7 @@ async function processItem(item: QueueItem, allowLookahead = true): Promise<void
       parts: completedParts,
     });
     await setState(item.asset_id, "done", { remote_id: session.id, bytes_sent: fileSize });
+    removeArtifacts(sha256);
     useItemProgress.getState().clearItemProgress(item.asset_id);
     refreshRemoteData();
     emitStructure();
@@ -663,6 +701,11 @@ async function prepareNextThumb(currentAssetId: string): Promise<void> {
 }
 
 export type ProcessOptions = {
+  /**
+   * La ventana continuará en otra: al llegar a `deadlineMs` se corta también entre las partes de un
+   * archivo grande, sin gastar un intento.
+   */
+  resumableWindow?: boolean;
   maxItems?: number;
   deadlineMs?: number;
   prioritizePhotos?: boolean;
@@ -759,10 +802,21 @@ async function preflightDedup(): Promise<void> {
   }
 }
 
-export async function processQueue(opts: ProcessOptions = {}): Promise<void> {
-  if (running) return;
+/**
+ * - `drained`: no queda nada por subir.
+ * - `more`: queda trabajo que puede seguir ya.
+ * - `waiting`: lo pendiente espera un reintento o Wi-Fi.
+ * - `blocked`: hace falta el usuario (pausa, sesión, correo sin verificar, cuota).
+ * - `busy`: ya hay otra pasada en curso.
+ */
+export type PassOutcome = "drained" | "more" | "waiting" | "blocked" | "busy";
+
+export async function processQueue(opts: ProcessOptions = {}): Promise<PassOutcome> {
+  if (running) return "busy";
   running = true;
   cancelled = false;
+  passDeadline =
+    opts.resumableWindow && opts.deadlineMs ? opts.deadlineMs : Number.POSITIVE_INFINITY;
   let processed = 0;
   console.info(
     "[queue] processQueue:start " +
@@ -790,6 +844,9 @@ export async function processQueue(opts: ProcessOptions = {}): Promise<void> {
       await preflightDedup();
     }
 
+    let stalled = false;
+    let blocked = false;
+    purgeStaleArtifacts();
     const deadlinePassed = () => opts.deadlineMs !== undefined && Date.now() > opts.deadlineMs;
     const shouldStop = () =>
       cancelled ||
@@ -815,6 +872,32 @@ export async function processQueue(opts: ProcessOptions = {}): Promise<void> {
         useItemProgress.getState().clearItemProgress(item.asset_id);
         emitStructure();
         return true;
+      }
+      if (e instanceof WindowClosedError) {
+        // Las partes subidas quedan en el journal; no cuenta como intento fallido.
+        await setState(item.asset_id, "queued").catch(() => {});
+        useItemProgress.getState().clearItemProgress(item.asset_id);
+        emitStructure();
+        return true;
+      }
+      // Sin backoff: una fila en espera cuenta como pendiente y frena el escaneo en segundo plano.
+      if (e instanceof AssetUnavailableError) {
+        if (item.remote_id) {
+          await api.cancelUpload(item.remote_id, { uploadId: item.upload_id }).catch(() => {});
+        }
+        const access = await MediaLibrary.getPermissionsAsync(false, ["photo", "video"])
+          .then(mediaAccessOf)
+          .catch(() => "none" as const);
+        if (access === "all") {
+          // Con acceso completo, el archivo se borró del teléfono: no queda nada que respaldar.
+          await removeQueueItems([item.asset_id]);
+        } else {
+          // Quizá exista fuera de lo permitido: se reintenta al recuperar el acceso completo.
+          await setState(item.asset_id, "failed", { last_error: message });
+        }
+        useItemProgress.getState().clearItemProgress(item.asset_id);
+        emitStructure();
+        return false;
       }
       // Correo sin verificar: no es una sesión caída. Pausar con el motivo
       // visible para que el usuario pueda reenviar la verificación en vez de
@@ -882,7 +965,10 @@ export async function processQueue(opts: ProcessOptions = {}): Promise<void> {
     const worker = async (): Promise<void> => {
       while (!shouldStop()) {
         const net = await canUploadNow();
-        if (!net.ok) return;
+        if (!net.ok) {
+          stalled = true;
+          return;
+        }
 
         const synced = useSettings.getState().syncedAlbumIds;
         if (Array.isArray(synced) && synced.length === 0) return;
@@ -891,7 +977,11 @@ export async function processQueue(opts: ProcessOptions = {}): Promise<void> {
           prioritizePhotos: opts.prioritizePhotos,
           excludeAssetIds: [...inFlight],
         });
-        if (!item) return;
+        if (!item) {
+          // Sin nada más en vuelo, lo que quede pendiente espera su próximo reintento.
+          if (inFlight.size === 0) stalled = true;
+          return;
+        }
 
         inFlight.add(item.asset_id);
         let reservedVideo = false;
@@ -909,7 +999,10 @@ export async function processQueue(opts: ProcessOptions = {}): Promise<void> {
           processed++;
           if (concurrency === 1 && processed % 8 === 0) await prehashAndDedup();
         } catch (e) {
-          if (await handleFailure(item, e)) return;
+          if (await handleFailure(item, e)) {
+            if (e instanceof ApiError) blocked = true;
+            return;
+          }
         } finally {
           if (reservedVideo) videosInFlight--;
           inFlight.delete(item.asset_id);
@@ -918,9 +1011,13 @@ export async function processQueue(opts: ProcessOptions = {}): Promise<void> {
     };
 
     await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    if (blocked || isBackupPaused()) return "blocked";
+    if (getQueueStats().pending === 0) return "drained";
+    return stalled || cancelled ? "waiting" : "more";
   } finally {
     console.info("[queue] processQueue:done " + JSON.stringify({ processed, running: false }));
     running = false;
+    passDeadline = Number.POSITIVE_INFINITY;
     forceCellular = false;
     precheckedHashes.clear();
     clearThumbCache();

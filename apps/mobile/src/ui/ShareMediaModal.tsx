@@ -21,6 +21,7 @@ import {
   saveOptimizedToGallery,
   shareOptimizedMedia,
 } from "../lib/share-optimizer";
+import { thumbhashPlaceholder } from "../lib/thumbhash-placeholder";
 import { optimizeVideoForShare, saveOptimizedVideoToGallery } from "../lib/video-optimizer";
 import { Button } from "./index";
 
@@ -286,7 +287,7 @@ export function ShareMediaModal({ visible, onClose, media }: ShareMediaModalProp
               {media.thumbUrl ? (
                 <Image
                   source={{ uri: media.thumbUrl }}
-                  placeholder={media.thumbhash ? { thumbhash: media.thumbhash } : undefined}
+                  placeholder={thumbhashPlaceholder(media.thumbhash)}
                   style={{ width: "100%", height: "100%" }}
                   contentFit="cover"
                 />

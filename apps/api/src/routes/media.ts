@@ -12,13 +12,16 @@ import {
   okSchema,
   presignBatchRequestSchema,
   presignBatchResponseSchema,
+  privateMediaResponseSchema,
+  setPrivateResponseSchema,
+  setPrivateSchema,
   statsSchema,
   trashResponseSchema,
   updateMediaSchema,
 } from "@photos/shared";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { getDb } from "../db/client";
-import { media, userStorageStats } from "../db/schema";
+import { album, albumMedia, media, userStorageStats } from "../db/schema";
 import { type AppEnv, defaultStorageQuotaBytes } from "../env";
 import { tagMediaItem } from "../lib/ai";
 import { aiDailyLimit, consumeAiQuota } from "../lib/ai-quota";
@@ -234,6 +237,45 @@ const trashRoute = createRoute({
       description: "Elementos en papelera",
     },
     400: err("Cursor inválido"),
+    401: err("Sin sesión"),
+  },
+});
+
+const privateListRoute = createRoute({
+  method: "get",
+  path: "/private",
+  tags: ["media"],
+  summary: "Carpeta privada",
+  description: "Único listado que incluye los elementos marcados como privados.",
+  request: {
+    query: z.object({
+      cursor: z.string().optional(),
+      limit: z.coerce.number().int().min(1).max(200).default(100),
+    }),
+  },
+  responses: {
+    200: {
+      content: { "application/json": { schema: privateMediaResponseSchema } },
+      description: "Elementos privados",
+    },
+    400: err("Cursor inválido"),
+    401: err("Sin sesión"),
+  },
+});
+
+const setPrivateRoute = createRoute({
+  method: "post",
+  path: "/private",
+  tags: ["media"],
+  summary: "Mover a la carpeta privada o sacar de ella",
+  description:
+    "Al hacerlo privado se retira de todos los álbumes, incluidos los compartidos por enlace.",
+  request: { body: { content: { "application/json": { schema: setPrivateSchema } } } },
+  responses: {
+    200: {
+      content: { "application/json": { schema: setPrivateResponseSchema } },
+      description: "Actualizado",
+    },
     401: err("Sin sesión"),
   },
 });
@@ -497,6 +539,7 @@ export const mediaApp = new OpenAPIHono<AppEnv>()
           eq(media.userId, user.id),
           eq(media.status, "ready"),
           isNull(media.deletedAt),
+          eq(media.isPrivate, false),
           or(isNull(media.tags), eq(media.tags, "[]")),
         ),
       )
@@ -598,6 +641,7 @@ export const mediaApp = new OpenAPIHono<AppEnv>()
           eq(media.status, "ready"),
           eq(media.mediaType, "photo"),
           isNull(media.deletedAt),
+          eq(media.isPrivate, false),
           isNull(media.ocrProcessedAt),
           or(eq(media.isScreenshot, true), eq(media.isDocument, true)),
         ),
@@ -780,6 +824,90 @@ export const mediaApp = new OpenAPIHono<AppEnv>()
       deletedAt: m.deletedAt ?? 0,
     }));
     return c.json({ items, nextCursor }, 200);
+  })
+  .openapi(privateListRoute, async (c) => {
+    const user = c.get("user");
+    const { cursor, limit } = c.req.valid("query");
+    const cur = cursor ? decodeCursor(cursor) : null;
+    if (cursor && !cur) {
+      return c.json(
+        { error: "invalid_cursor", message: "El cursor de paginación es inválido." },
+        400,
+      );
+    }
+    const db = getDb(c.env.DB);
+    const conditions = [
+      eq(media.userId, user.id),
+      eq(media.status, "ready"),
+      isNull(media.deletedAt),
+      eq(media.isPrivate, true),
+    ];
+    if (cur) {
+      const cond = or(
+        lt(media.takenAt, cur.t),
+        and(eq(media.takenAt, cur.t), lt(media.id, cur.id)),
+      );
+      if (cond) conditions.push(cond);
+    }
+    const rows = await db
+      .select()
+      .from(media)
+      .where(and(...conditions))
+      .orderBy(desc(media.takenAt), desc(media.id))
+      .limit(limit + 1);
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    const nextCursor =
+      rows.length > limit && last ? encodeCursor({ t: last.takenAt, id: last.id }) : null;
+    const thumbUrls = await presignGetBatch(
+      c.env,
+      page.map((m) => m.r2KeyThumb),
+    );
+    const items = page.map((m) => ({
+      id: m.id,
+      sha256: m.sha256,
+      mediaType: m.mediaType,
+      takenAt: m.takenAt,
+      dateGroup: m.dateGroup,
+      width: m.width,
+      height: m.height,
+      durationMs: m.durationMs,
+      isFavorite: m.isFavorite,
+      isScreenshot: Boolean(m.isScreenshot),
+      isDocument: Boolean(m.isDocument),
+      thumbhash: m.thumbhash,
+      thumbUrl: thumbUrls[m.r2KeyThumb] ?? "",
+    }));
+    c.header("Cache-Control", "no-store");
+    return c.json({ items, nextCursor }, 200);
+  })
+  .openapi(setPrivateRoute, async (c) => {
+    const user = c.get("user");
+    const { ids, isPrivate } = c.req.valid("json");
+    const db = getDb(c.env.DB);
+    const now = Date.now();
+    const update = db
+      .update(media)
+      .set({ isPrivate, updatedAt: now })
+      .where(and(eq(media.userId, user.id), inArray(media.id, ids), isNull(media.deletedAt)))
+      // `meta.changes` también cuenta lo que tocan los triggers de FTS.
+      .returning({ id: media.id });
+    if (!isPrivate) {
+      return c.json({ ok: true as const, updated: (await update).length }, 200);
+    }
+    // En un solo lote: nunca queda privado y a la vez visible en un álbum compartido.
+    const ownAlbums = db.select({ id: album.id }).from(album).where(eq(album.userId, user.id));
+    const [updated] = await db.batch([
+      update,
+      db
+        .delete(albumMedia)
+        .where(and(inArray(albumMedia.mediaId, ids), inArray(albumMedia.albumId, ownAlbums))),
+      db
+        .update(album)
+        .set({ coverMediaId: null, updatedAt: now })
+        .where(and(eq(album.userId, user.id), inArray(album.coverMediaId, ids))),
+    ]);
+    return c.json({ ok: true as const, updated: updated.length }, 200);
   })
   .openapi(emptyTrashRoute, async (c) => {
     const user = c.get("user");

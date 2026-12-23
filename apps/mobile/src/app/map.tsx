@@ -28,6 +28,7 @@ import { api } from "../api/client";
 import { t } from "../i18n/es";
 import { formatDateTime } from "../lib/format";
 import { type Cluster, clusterMarkers } from "../lib/map-cluster";
+import { thumbhashPlaceholder } from "../lib/thumbhash-placeholder";
 import { EmptyState, ErrorState } from "../ui";
 
 // Conversión Web Mercator para proyección de OpenStreetMap
@@ -342,7 +343,7 @@ export default function MapScreen() {
                 >
                   <Image
                     source={{ uri: item.thumbUrl }}
-                    placeholder={{ thumbhash: item.thumbhash }}
+                    placeholder={thumbhashPlaceholder(item.thumbhash)}
                     style={{ width: "100%", height: "100%" }}
                     contentFit="cover"
                   />
@@ -417,7 +418,7 @@ export default function MapScreen() {
           >
             <Image
               source={{ uri: selectedPin.thumbUrl }}
-              placeholder={{ thumbhash: selectedPin.thumbhash }}
+              placeholder={thumbhashPlaceholder(selectedPin.thumbhash)}
               style={{ width: "100%", height: "100%" }}
               contentFit="cover"
             />

@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { Image } from "expo-image";
 import { useRouter } from "expo-router";
 import {
+  ChevronRight,
   Cloud,
   CloudOff,
   Flag,
@@ -10,6 +11,7 @@ import {
   Plus,
   Share2,
   Smartphone,
+  Users,
   X,
 } from "lucide-react-native";
 import { useCallback, useMemo, useState } from "react";
@@ -30,7 +32,9 @@ import { api } from "../../api/client";
 import { t } from "../../i18n/es";
 import { type DeviceAlbum, listLocalAlbums } from "../../lib/local-assets";
 import { useSettings } from "../../lib/store";
+import { useMediaAccess } from "../../lib/use-media-access";
 import { toUserMessage } from "../../lib/user-message";
+import { peopleSupported } from "../../people/indexer";
 import {
   isBackupConfigured,
   isBackupPaused,
@@ -59,6 +63,7 @@ export default function AlbumsScreen() {
   const syncAllAlbums = useSettings((s) => s.syncAllAlbums);
   const syncNoAlbums = useSettings((s) => s.syncNoAlbums);
   const syncedAlbumIds = useSettings((s) => s.syncedAlbumIds);
+  const access = useMediaAccess();
 
   // Consulta de álbumes en la nube con paginación por cursor
   const cloudQuery = useInfiniteQuery({
@@ -108,6 +113,12 @@ export default function AlbumsScreen() {
   }, [localAlbums, syncedAlbumIds]);
 
   const handleToggleSync = (album: DeviceAlbum) => {
+    // Pasar de «todos» a una lista guardaría solo los álbumes visibles y dejaría fuera el resto,
+    // incluso después de permitir el acceso completo.
+    if (syncedAlbumIds === null && (access === "limited" || access === "none")) {
+      toast.error(t.backup.albumsNeedAccess);
+      return;
+    }
     const currentlySynced = isAlbumSynced(album.id);
     const firstTime = !isBackupConfigured();
     toggleAlbumSync(album.id, allLocalIds);
@@ -285,6 +296,22 @@ export default function AlbumsScreen() {
               botón de bandera; al activar el primero se reanuda el respaldo.
             </Text>
           </View>
+        ) : null}
+        {peopleSupported() ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => router.push("/people")}
+            className="flex-row items-center gap-3 rounded-2xl bg-white dark:bg-neutral-900 border border-neutral-100 dark:border-neutral-800 p-4 active:opacity-70"
+          >
+            <Users size={22} color="#4f46e5" />
+            <View className="flex-1">
+              <Text className="text-base font-semibold text-neutral-900 dark:text-white">
+                {t.people.title}
+              </Text>
+              <Text className="text-xs text-neutral-500">{t.people.hint}</Text>
+            </View>
+            <ChevronRight size={18} color="#a3a3a3" />
+          </Pressable>
         ) : null}
         {/* SECCIÓN 1: Álbumes en la nube */}
         {showCloudSection ? (

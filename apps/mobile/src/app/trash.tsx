@@ -8,6 +8,7 @@ import { toast } from "sonner-native";
 import { api } from "../api/client";
 import { t } from "../i18n/es";
 import { invalidateMediaLifecycleQueries } from "../lib/query-client";
+import { thumbhashPlaceholder } from "../lib/thumbhash-placeholder";
 import { toUserMessage } from "../lib/user-message";
 import { Button, EmptyState, ErrorState } from "../ui";
 
@@ -124,7 +125,7 @@ export default function TrashScreen() {
             <View className="flex-row items-center px-5 py-2 gap-3">
               <Image
                 source={{ uri: item.thumbUrl }}
-                placeholder={{ thumbhash: item.thumbhash }}
+                placeholder={thumbhashPlaceholder(item.thumbhash)}
                 style={{ width: 64, height: 64, borderRadius: 12 }}
                 contentFit="cover"
               />

@@ -304,7 +304,6 @@ Se revisa al cerrar H2; no antes.
 | Álbumes colaborativos | Cambia permisos y shares | H3.3 + threat model |
 | PWA/offline completo | Requiere caché de originales | H2.3 + coste |
 | Live Photos (HEIC+MOV) | Cambia modelo de media/dedup | H2.4 + datos |
-| Reconocimiento de personas | Coste/privacidad | H3.2 + consentimiento |
 | Preview de vídeo transcodificado | CPU/coste | H2.6 + demanda |
 | Dedup global entre usuarios | Rediseño de claves | H2.6 + ahorro medido |
 | Limpieza automática de espacio | Después de cuota/UX | H3.1 + opt-in |
