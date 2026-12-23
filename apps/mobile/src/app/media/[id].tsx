@@ -840,7 +840,7 @@ export default function MediaViewer() {
               )
             ) : (
               <WebImageViewer
-                uri={currentOriginalUrl}
+                uri={currentPreviewUrl || currentOriginalUrl}
                 thumbUrl={currentThumbUrl}
                 thumbhash={currentThumbhash}
               />
