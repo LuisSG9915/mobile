@@ -267,7 +267,10 @@ async function processItem(item: QueueItem, allowLookahead = true): Promise<void
   const width = info.width || 1;
   const height = info.height || 1;
   const dims = info.width && info.height ? { width: info.width, height: info.height } : undefined;
-  const durationMs = item.media_type === "video" ? Math.round((info.duration ?? 0) * 1000) : null;
+  // MediaStore devuelve duration=0 en algunos MP4 (p. ej. descargados): enviar
+  // 0 lo rechaza el esquema del API (positive). Desconocida → null.
+  const rawDurationMs = item.media_type === "video" ? Math.round((info.duration ?? 0) * 1000) : 0;
+  const durationMs = rawDurationMs > 0 ? rawDurationMs : null;
 
   await setState(item.asset_id, "hashing", { bytes_total: fileSize });
   emitStructure();

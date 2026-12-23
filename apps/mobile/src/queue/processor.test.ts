@@ -35,6 +35,8 @@ const h = vi.hoisted(() => ({
   partUploadsAtPresign: [] as number[],
   presignFailStatus: null as number | null,
   cleared: [] as string[],
+  assetDuration: 0,
+  multipartInitInputs: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock("expo-file-system", () => ({
@@ -110,7 +112,7 @@ vi.mock("expo-media-library/legacy", () => ({
     location: null,
     width: 100,
     height: 100,
-    duration: 0,
+    duration: h.assetDuration,
   }),
 }));
 
@@ -158,6 +160,7 @@ vi.mock("../api/client", () => {
         uploadId?: string;
       }) => {
         h.multipartInitCalls++;
+        h.multipartInitInputs.push(input as unknown as Record<string, unknown>);
         const failure = h.multipartInitFailures.get(input.sha256);
         if (failure) {
           throw new ApiError(failure.status, failure.code, failure.message);
@@ -324,6 +327,8 @@ beforeEach(() => {
   h.partUploadsAtPresign = [];
   h.presignFailStatus = null;
   h.cleared = [];
+  h.assetDuration = 0;
+  h.multipartInitInputs = [];
   // Las partes ya no se suben con uploadAsync: van por XHR (upload-part.ts).
   fakeXhr = installFakeXhr(() => {
     h.partUploads++;
@@ -429,6 +434,36 @@ describe("processQueue nativo: concurrencia", () => {
     expect(h.backupPaused).toBe(true);
     expect(h.needsVerification).toBe(true);
     expect(h.finished).toEqual([]);
+  });
+
+  it("un video con duration=0 envía durationMs null al init (no 0)", async () => {
+    h.fileSize = 21 * 1024 * 1024;
+    const video = makeItem("video-sin-duration");
+    video.media_type = "video";
+    video.filename = "video-sin-duration.mp4";
+    h.pending = [video];
+    h.assetDuration = 0;
+
+    const processor = await importNativeProcessor();
+    await processor.processQueue({ concurrency: 1, skipBatchPrehash: true });
+
+    expect(h.multipartInitInputs[0]?.durationMs).toBeNull();
+    expect(video.state).toBe("done");
+  });
+
+  it("un video con duración válida envía durationMs en milisegundos", async () => {
+    h.fileSize = 21 * 1024 * 1024;
+    const video = makeItem("video-con-duration");
+    video.media_type = "video";
+    video.filename = "video-con-duration.mp4";
+    h.pending = [video];
+    h.assetDuration = 12.5;
+
+    const processor = await importNativeProcessor();
+    await processor.processQueue({ concurrency: 1, skipBatchPrehash: true });
+
+    expect(h.multipartInitInputs[0]?.durationMs).toBe(12500);
+    expect(video.state).toBe("done");
   });
 
   it("un archivo > 20 MB completa con multipartComplete, no con completeUpload", async () => {
