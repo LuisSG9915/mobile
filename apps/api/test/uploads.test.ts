@@ -610,6 +610,23 @@ describe("uploads/:id/cancel", () => {
     const res = await init(cookie, body);
     expect(res.status).toBe(201);
   });
+
+  it("persiste caption e isFavorite enviados al iniciar la subida (Google Takeout)", async () => {
+    const { cookie } = await createUser();
+    const db = getDb(env.DB);
+    const body = initBody({
+      sha256: sha("ab01"),
+      caption: "Atardecer en Oaxaca",
+      isFavorite: true,
+    });
+    const res = await init(cookie, body);
+    expect(res.status).toBe(201);
+    const json = await j(res);
+
+    const row = await db.select().from(media).where(eq(media.id, json.id)).get();
+    expect(row?.caption).toBe("Atardecer en Oaxaca");
+    expect(row?.isFavorite).toBe(true);
+  });
 });
 
 async function userIdOf(cookie: string): Promise<string> {

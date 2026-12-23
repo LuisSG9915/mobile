@@ -515,6 +515,8 @@ export const t = {
     cleanerHint: "Detecta ráfagas y fotos repetidas",
     restore: "Restaurar en este teléfono",
     restoreHint: "Descarga tu biblioteca de la nube",
+    importTakeout: "Importar Google Takeout",
+    importTakeoutHint: "Migra carpetas o ZIPs con fechas, favoritos y álbumes",
     integrity: "Verificar mi biblioteca",
     integrityHint: "Detecta originales que faltan en la nube",
     trash: "Papelera",
@@ -539,6 +541,50 @@ export const t = {
       "Por seguridad, escribe la contraseña de tu cuenta. El borrado es irreversible.",
     deletePasswordLabel: "Contraseña",
     cancel: "Cancelar",
+  },
+  takeout: {
+    title: "Importar Google Takeout",
+    subtitle:
+      "Arrastra una carpeta de Google Takeout o uno o varios archivos ZIP. Se conservan las fechas reales, descripciones, favoritos, GPS y álbumes.",
+    nativeHint:
+      "El importador de Google Takeout está diseñado para la versión web/escritorio, donde puedes arrastrar carpetas completas o archivos ZIP grandes.",
+    dropTitle: "Arrastra tu carpeta de Takeout o archivos ZIP aquí",
+    dropSubtitle:
+      "Soporta HEIC/HEVC, Live Photos, Motion Photos, videos grandes (subida multipart) y múltiples ZIPs divididos.",
+    pickFolder: "Seleccionar carpeta",
+    pickZip: "Seleccionar archivos ZIP",
+    scanning: "Analizando archivos y metadatos JSON…",
+    scannedCount: (n: number) => `${n} archivos leídos`,
+    readyTitle: "Paquete listo para importar",
+    readySummary: (media: number, json: number, albums: number) =>
+      `${media} fotos y videos · ${json} con metadatos JSON · ${albums} álbumes detectados`,
+    startImport: "Iniciar importación",
+    clearSelection: "Cambiar selección",
+    cancelImport: "Cancelar importación",
+    phase: (phase: string) =>
+      phase === "hashing"
+        ? "Calculando huellas SHA-256…"
+        : phase === "deduplicating"
+          ? "Comprobando duplicados en la nube…"
+          : phase === "uploading"
+            ? "Subiendo fotos y videos…"
+            : phase === "albums"
+              ? "Creando y organizando álbumes…"
+              : phase === "cancelled"
+                ? "Importación cancelada"
+                : "Importación completada",
+    reportTitle: "Informe de importación",
+    reportCancelledTitle: "Importación detenida",
+    imported: "Importadas",
+    duplicated: "Duplicadas",
+    failed: "Fallidas",
+    albumsCreated: "Álbumes creados",
+    albumsUpdated: "Álbumes actualizados",
+    failedListTitle: "Archivos con error",
+    retryFailed: "Reintentar fallidas",
+    importMore: "Importar otro paquete",
+    goToGallery: "Ver en Fotos",
+    noMediaFound: "No se encontraron fotos ni videos compatibles en los archivos seleccionados.",
   },
   admin: {
     title: "Almacenamiento R2",

@@ -8,6 +8,7 @@ import {
   CloudDownload,
   Database,
   Download,
+  FolderInput,
   HardDrive,
   Laptop,
   ShieldCheck,
@@ -336,7 +337,22 @@ export default function SettingsScreen() {
               <ChevronRight size={18} color="#a3a3a3" />
             </Card>
           </Pressable>
-        ) : null}
+        ) : (
+          <Pressable onPress={() => router.push("/import-takeout")} accessibilityRole="button">
+            <Card className="flex-row items-center justify-between">
+              <View className="flex-row items-center gap-3">
+                <FolderInput size={18} color="#6366f1" />
+                <View>
+                  <Text className="text-base font-semibold text-neutral-900 dark:text-white">
+                    {t.settings.importTakeout}
+                  </Text>
+                  <Text className="text-xs text-neutral-500">{t.settings.importTakeoutHint}</Text>
+                </View>
+              </View>
+              <ChevronRight size={18} color="#a3a3a3" />
+            </Card>
+          </Pressable>
+        )}
 
         <Pressable onPress={() => router.push("/integrity")} accessibilityRole="button">
           <Card className="flex-row items-center justify-between">

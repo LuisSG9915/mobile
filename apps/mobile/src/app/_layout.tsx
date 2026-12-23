@@ -59,6 +59,7 @@ function RootNavigator() {
         <Stack.Screen name="storage" />
         <Stack.Screen name="integrity" options={{ presentation: "modal" }} />
         <Stack.Screen name="restore" options={{ presentation: "modal" }} />
+        <Stack.Screen name="import-takeout" options={{ presentation: "modal" }} />
         <Stack.Screen name="cleaner" />
         <Stack.Screen name="map" />
         <Stack.Screen name="search" />

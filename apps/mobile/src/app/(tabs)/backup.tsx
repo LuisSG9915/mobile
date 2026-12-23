@@ -1,5 +1,12 @@
 import { router } from "expo-router";
-import { AlertCircle, CloudOff, Folder, HardDrive, RotateCcw } from "lucide-react-native";
+import {
+  AlertCircle,
+  CloudOff,
+  Folder,
+  FolderInput,
+  HardDrive,
+  RotateCcw,
+} from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { Alert, Platform, ScrollView, Switch, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -367,6 +374,25 @@ export default function BackupScreen() {
 
         {pickWarning ? (
           <Text className="text-xs text-red-600 dark:text-red-400 text-center">{pickWarning}</Text>
+        ) : null}
+
+        {isWeb ? (
+          <Card className="gap-3">
+            <View className="flex-row items-center gap-2.5">
+              <FolderInput size={18} color="#4f46e5" />
+              <Text className="text-base font-semibold text-neutral-900 dark:text-white">
+                {t.takeout.title}
+              </Text>
+            </View>
+            <Text className="text-xs text-neutral-500 leading-relaxed">
+              {t.settings.importTakeoutHint}
+            </Text>
+            <Button
+              label={t.takeout.title}
+              variant="ghost"
+              onPress={() => router.push("/import-takeout")}
+            />
+          </Card>
         ) : null}
 
         {Platform.OS === "ios" ? (

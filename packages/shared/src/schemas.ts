@@ -59,6 +59,8 @@ export const uploadInitSchema = z.object({
   exposureTime: z.string().trim().max(50).nullable().optional(),
   isScreenshot: z.boolean().optional(),
   isDocument: z.boolean().optional(),
+  caption: z.string().trim().max(1000).nullable().optional(),
+  isFavorite: z.boolean().optional(),
 });
 
 export const presignedTargetSchema = z.object({
