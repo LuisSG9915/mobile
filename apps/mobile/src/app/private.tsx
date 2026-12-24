@@ -132,7 +132,7 @@ function PrivateGrid() {
                 onPress={() =>
                   selected.size
                     ? toggle(item.id)
-                    : router.push({
+                    : router.navigate({
                         pathname: "/media/[id]",
                         params: { id: item.id, private: "1", mediaType: item.mediaType },
                       })

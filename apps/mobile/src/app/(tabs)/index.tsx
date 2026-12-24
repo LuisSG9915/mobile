@@ -749,7 +749,8 @@ export default function GalleryScreen() {
               }
             : null,
         );
-        router.push({
+        // navigate y no push: un doble toque apilaría dos visores de la misma foto.
+        router.navigate({
           pathname: "/media/[id]",
           params: {
             id: photo.remoteId ?? photo.key,

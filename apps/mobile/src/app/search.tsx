@@ -818,7 +818,7 @@ export default function SearchScreen() {
               <Pressable
                 style={{ width: itemSize, height: itemSize, margin: gap / 2 }}
                 onPress={() =>
-                  router.push({
+                  router.navigate({
                     pathname: "/media/[id]",
                     params: {
                       id: item.id,

@@ -153,7 +153,7 @@ export default function PersonScreen() {
                 onPress={() =>
                   selected.size
                     ? toggle(item.assetId)
-                    : router.push({
+                    : router.navigate({
                         pathname: "/media/[id]",
                         params: {
                           id: `l-${item.assetId}`,

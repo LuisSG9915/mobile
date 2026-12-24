@@ -405,7 +405,7 @@ export default function MapScreen() {
         <View className="absolute bottom-6 left-4 right-4 z-30 bg-white/95 dark:bg-neutral-900/95 backdrop-blur-md rounded-3xl p-3.5 shadow-2xl border border-neutral-200 dark:border-neutral-800 flex-row items-center gap-3">
           <Pressable
             onPress={() =>
-              router.push({
+              router.navigate({
                 pathname: "/media/[id]",
                 params: {
                   id: selectedPin.id,

@@ -110,7 +110,7 @@ function MemoryModal({ group, onClose }: MemoryModalProps) {
 
   const openCurrent = () => {
     onClose();
-    router.push({
+    router.navigate({
       pathname: "/media/[id]",
       params: {
         id: currentItem.id,

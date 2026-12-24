@@ -62,6 +62,8 @@ export interface PanOffset {
   y: number;
 }
 
+// No usar estas constantes como valor por defecto de un parámetro en un worklet: el plugin las
+// extrae de `__closure` dentro del cuerpo, la firma se evalúa antes y la app se cierra.
 export const MIN_ZOOM_SCALE = 1;
 export const MAX_ZOOM_SCALE = 5;
 export const DOUBLE_TAP_ZOOM_SCALE = 2.5;
@@ -106,9 +108,10 @@ export function computeDoubleTapZoomTarget(
   tapY: number,
   currentScale: number,
   dims: ViewerDimensions,
-  targetScale = DOUBLE_TAP_ZOOM_SCALE,
+  zoomScale?: number,
 ): { scale: number; x: number; y: number } {
   "worklet";
+  const targetScale = zoomScale ?? DOUBLE_TAP_ZOOM_SCALE;
   if (currentScale > 1.05) return { scale: 1, x: 0, y: 0 };
   const centerX = dims.viewportWidth / 2;
   const centerY = dims.viewportHeight / 2;
@@ -139,12 +142,9 @@ export function computeBackdropOpacity(translateY: number, viewportHeight: numbe
   return Math.max(0.15, 1 - progress * 0.85);
 }
 
-export function shouldLoadFullResolution(
-  scale: number,
-  threshold = HIGH_RES_ZOOM_THRESHOLD,
-): boolean {
+export function shouldLoadFullResolution(scale: number, threshold?: number): boolean {
   "worklet";
-  return scale >= threshold;
+  return scale >= (threshold ?? HIGH_RES_ZOOM_THRESHOLD);
 }
 
 /** Traslación que mantiene bajo los dedos el punto que se empezó a pellizcar. */
@@ -161,8 +161,10 @@ export function pinchTranslation(
 }
 
 /** Permite pasarse un poco de los límites de zoom, con resistencia. */
-export function rubberBandScale(scale: number, min = MIN_ZOOM_SCALE, max = MAX_ZOOM_SCALE): number {
+export function rubberBandScale(scale: number, minScale?: number, maxScale?: number): number {
   "worklet";
+  const min = minScale ?? MIN_ZOOM_SCALE;
+  const max = maxScale ?? MAX_ZOOM_SCALE;
   if (scale < min) return min - (min - scale) * 0.35;
   if (scale > max) return max + (scale - max) * 0.25;
   return scale;
