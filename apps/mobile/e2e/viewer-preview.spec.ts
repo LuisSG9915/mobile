@@ -58,4 +58,42 @@ test.describe("viewer-preview", () => {
 
     expect(originals).toBe(0);
   });
+
+  test("el doble toque en la cuadrícula abre un solo visor", async ({ page }) => {
+    const email = uniqueEmail();
+    await register(page, email);
+    await clickTab(page, "Respaldo");
+
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page
+        .getByText("Subir fotos y videos", { exact: true })
+        .filter({ visible: true })
+        .last()
+        .click(),
+    ]);
+    await chooser.setFiles({
+      name: "doble-toque.jpg",
+      mimeType: "image/jpeg",
+      buffer: makeJpeg(Date.now()),
+    });
+    await expect(visibleText(page, synced(1, 1))).toBeVisible({ timeout: 90_000 });
+
+    await clickTab(page, "Fotos");
+    const cell = page.getByLabel("Foto", { exact: true }).first();
+    await cell.waitFor({ state: "visible", timeout: 30_000 });
+    // Pulsaciones sobre la propia celda: con dblclick() la segunda puede caer ya en el visor.
+    await cell.evaluate(async (el: HTMLElement) => {
+      el.click();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      el.click();
+    });
+    await page.waitForURL(/\/media\//, { timeout: 30_000 });
+    await page.waitForTimeout(1000);
+    await expect(page.getByLabel("Cerrar", { exact: true })).toHaveCount(1);
+
+    // Con dos visores apilados, volver una vez dejaría el segundo en pantalla.
+    await page.goBack();
+    await expect(page).not.toHaveURL(/\/media\//);
+  });
 });

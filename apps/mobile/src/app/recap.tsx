@@ -353,7 +353,7 @@ export default function RecapScreen() {
                 {data.highlights.map((item) => (
                   <Pressable
                     key={item.id}
-                    onPress={() => router.push(`/media/${item.id}`)}
+                    onPress={() => router.navigate(`/media/${item.id}`)}
                     style={{ width: highlightSize, height: highlightSize }}
                     className="rounded-xl overflow-hidden bg-neutral-200 dark:bg-neutral-800 active:opacity-80"
                   >
