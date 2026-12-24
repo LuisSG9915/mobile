@@ -26,6 +26,8 @@ import {
 import { type DismissFrame, useSwipeDismiss } from "./use-swipe-dismiss";
 
 const SETTLE = { duration: 200 };
+/** Sin límite, un arrastre corto también cuenta como toque y oculta las barras del visor. */
+const TAP_MAX_DISTANCE = 12;
 
 export function ZoomableImage({
   uri,
@@ -176,6 +178,7 @@ export function ZoomableImage({
     const doubleTap = Gesture.Tap()
       .enabled(active)
       .numberOfTaps(2)
+      .maxDistance(TAP_MAX_DISTANCE)
       .onEnd((e) => {
         const target = computeDoubleTapZoomTarget(e.x, e.y, scale.value, dims.value);
         cancelAnimation(tx);
@@ -187,6 +190,7 @@ export function ZoomableImage({
       });
     const singleTap = Gesture.Tap()
       .numberOfTaps(1)
+      .maxDistance(TAP_MAX_DISTANCE)
       .onEnd(() => {
         if (onSingleTap) runOnJS(onSingleTap)();
       });
